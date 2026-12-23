@@ -1,0 +1,102 @@
+baseline: Build b421
+write_policy: All local stores reside outside public specification repos and use atomic temp-file replacement.
+configuration_stores:
+- file: accounts.json
+  format: JSON
+  sensitivity: secret
+  keys: 'accounts[]: { name, token, channels[], enabled, proxy_id, settings_mode (''shared'' | ''per_account'') }'
+- file: auth.json
+  format: JSON (schema_version=2)
+  sensitivity: secret
+  keys: users[] ({ id, email, display_name, role, password_hash, created_at }), secret_key
+- file: captcha.toml
+  format: TOML
+  sensitivity: secret
+  keys: '[solver] service/turnstile_service/retries/timeouts; [keys] captchaly/yescaptcha/nopecha/anticaptcha/capsolver'
+- file: proxies.txt
+  format: Line-delimited Text
+  sensitivity: secret
+  keys: 6 supported formats; AutoProtocol probe socks5 -> http -> socks4
+- file: global_settings.json
+  format: JSON (Tier 1)
+  sensitivity: personal
+  keys: core, multi_account, stealth, security, webhook, auto_vote, reactionBot, level_grind, utilities, gambling, eco_automation,
+    commands
+- file: <uid>_settings.json
+  format: JSON (Sparse Override)
+  sensitivity: personal
+  keys: Subset of Tier 1 dotted keys differing from global_settings.json
+- file: custom_presets.json
+  format: JSON
+  sensitivity: personal
+  keys: Named custom presets (c_*) with dotted patches, icon/color/pace metadata, and local accent overrides
+runtime_state_stores:
+- file: stats.json
+  format: JSON
+  retention: Persistent; debounced 1.5s, flushed on exit
+  purpose: 'Per-UID counters: hunt_count, battle_count, owo_count, total_cmd_count, cash/balance, cash_synced, owo_level,
+    quest_data, next_quest_timer, gambling_stats, captchas_solved, bans_detected, warnings_detected.'
+- file: proxy_state.json
+  format: JSON
+  retention: Persistent runtime state
+  purpose: Decoupled health metrics, latency, failure streaks, and resolved AutoProtocol per proxy entry.
+- file: eco_state.json
+  format: JSON
+  retention: Persistent; atomic writer thread
+  purpose: Per-UID { phase ('eco' | 'farm'), since, lootboxes, ... }.
+- file: drop_quota.json
+  format: JSON
+  retention: Pruned daily at 00:00 America/Los_Angeles
+  purpose: 'Per-UID { day, lootbox: { n, limit: 3, seen, sends }, crate: { n, limit: 3, seen, sends } }.'
+- file: quest_rerolls.json
+  format: JSON
+  retention: Aligned to America/Los_Angeles
+  purpose: Daily slot reroll ledger, locked/exhausted markers, and timestamps.
+- file: resume_accounts.json
+  format: JSON
+  retention: Valid MAX_AGE_SECONDS=600s (60s clock skew)
+  purpose: Clean non-flagged UIDs eligible to resume automatically after exit-75 restart.
+- file: webhook_templates.json
+  format: JSON
+  retention: Static defaults + optional override
+  purpose: Title/description/footer templates for system_startup and 7 event types.
+- file: battle_species.json / battle_weapons.json
+  format: JSON
+  retention: Static reference data
+  purpose: Reference catalogs for Team Builder B2 and Weapon Economy guards.
+- file: config_backups/*.bak
+  format: JSON
+  retention: Rolling backups
+  purpose: Timestamped snapshots created automatically before mutating configs via control plane.
+- file: ocr_staging/
+  format: PNG (Ephemeral)
+  retention: Deleted immediately after parsing
+  purpose: Temporary downloaded quest/checklist cards processed by 2-pass OCR.
+binary_envelope_zbak1:
+  magic: ZBAK1
+  kdf: PBKDF2-HMAC-SHA256
+  iterations: 200000
+  derived_key_bytes: 32
+  cipher: AES-256-GCM
+  aad: bytes[0..33] (entire 33-byte header bound as associated_data; tampering fails closed with DecryptError)
+  layout:
+  - offset: '0'
+    length_bytes: 5
+    field: MAGIC
+    description: ASCII literal 'ZBAK1' (version 1 identifier)
+  - offset: '5'
+    length_bytes: 16
+    field: SALT
+    description: CSPRNG random salt for PBKDF2-HMAC-SHA256
+  - offset: '21'
+    length_bytes: 12
+    field: NONCE
+    description: CSPRNG random nonce for AES-256-GCM
+  - offset: '33'
+    length_bytes: N
+    field: CIPHERTEXT
+    description: Encrypted snapshot payload
+  - offset: 33+N
+    length_bytes: 16
+    field: GCM_TAG
+    description: AES-256-GCM authentication tag

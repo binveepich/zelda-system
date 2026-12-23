@@ -1,0 +1,451 @@
+subsystem: utils
+baseline: Build b421
+mode: PURE-ARCHITECTURE
+module_count: 13
+modules:
+- id: utils/atomic_io
+  subsystem: Shared Utilities & Persistence
+  scale: Compact
+  baseline: Build b421
+  purpose: Thread-safe atomic JSON read/write helpers.
+  interface:
+    functions:
+    - signature: atomic_write_json(path, data, indent)
+      role: Atomically write JSON data to `path` using a temp file and os.replace.
+    - signature: atomic_update_json(path, updater, indent)
+      role: Safely read, transform, and atomically rewrite a JSON object file.
+  dependencies:
+    internal: []
+  references:
+  - label: arc42 Building Block View
+    ref: architecture/arc42.md#05-building-block-view
+- id: utils/blackjack_agent
+  subsystem: Shared Utilities & Persistence
+  scale: Compact
+  baseline: Build b421
+  purpose: Internal shared utilities & persistence component for Zelda System.
+  interface:
+    functions:
+    - signature: parse_embed(fields)
+    - signature: get_best_move(dealer_card, player_total, is_soft)
+      role: basic strategy but i think good enough to choose correct move
+  dependencies:
+    internal: []
+  references:
+  - label: arc42 Building Block View
+    ref: architecture/arc42.md#05-building-block-view
+- id: utils/captcha_config
+  subsystem: Shared Utilities & Persistence
+  scale: Medium
+  baseline: Build b421
+  purpose: Unified Captcha Solver Secrets & Provider Config (config/captcha.toml). Single source of truth for all captcha/Turnstile
+    API keys, provider selection, and retry/timeout tuning across Discord security verification and Top.gg AutoVote. Read
+    via stdlib `tomllib` (Python 3.11+) with `tomli` fallback (Python 3.10). Write via a zero-dependency deterministic TOML
+    serializer using atomic file replace.
+  constants:
+    CAPTCHA_TOML_FILENAME: '''captcha.toml'''
+    PROVIDER_NAMES: ('captchaly', 'yescaptcha', 'nopecha', 'anticaptcha', 'capsolver')
+  interface:
+    functions:
+    - signature: resolve_captcha_toml_path(path)
+      role: Resolve active `captcha.toml` path (respects explicit arg, monkeypatch, or state.CONFIG_DIR).
+    - signature: clear_captcha_config_cache()
+      role: Clear mtime-based captcha.toml cache (used after writes and in tests).
+    - signature: normalize_captcha_config(raw)
+      role: Normalize a raw dict onto `DEFAULT_CAPTCHA_CONFIG`.
+    - signature: load_captcha_config(path, use_cache)
+      role: Load and normalize `config/captcha.toml` with mtime-based caching.
+    - signature: format_captcha_toml(data)
+      role: Deterministically serialize captcha config to clean, commented TOML.
+    - signature: save_captcha_config(data, path)
+      role: Atomically write `config/captcha.toml` with 0o600 permissions on POSIX.
+    - signature: ensure_captcha_toml_exists(path)
+      role: Create `config/captcha.toml` with clean defaults if it does not exist yet.
+    - signature: mask_secret_key(value)
+      role: Redact a captcha API key for safe logging/UI display.
+    - signature: mask_captcha_config(data)
+      role: Return a copy of captcha config with all non-empty API keys redacted.
+  dependencies:
+    internal: []
+  references:
+  - label: arc42 Building Block View
+    ref: architecture/arc42.md#05-building-block-view
+- id: utils/config_migrator
+  subsystem: Shared Utilities & Persistence
+  scale: Medium-Large
+  baseline: Build b421
+  purpose: Idempotent configuration migrator & per-account sparse compactor. Converts any legacy settings.json (NeuraSelf
+    era) into the required_settings.json.example.txt canonical schema while preserving 100% of user credentials, API keys,
+    webhook URLs, target IDs, channel lists, toggles, and customized tuning values. Output schema is flat + nested commands
+    tree (matches required_settings.json.example.txt).
+  constants:
+    LEGACY_WEBHOOK_USERNAMES: ('Neura-Self', 'NeuraSelf', 'Neura', 'Zelda-System')
+  interface:
+    functions:
+    - signature: is_legacy_config(cfg)
+      role: 'Return True if cfg has the old 7-section or legacy webhook structure.  Canonical flat configs and sparse per-account
+        overrides (e.g. `{"commands": {...}}`) return False so per-account overrides never get expanded with default values.'
+    - signature: upgrade_legacy_webhook_identity(wh)
+      role: Upgrade legacy webhook identity in-place (username + avatar). Returns True if changed.  Only legacy names (Neura-Self
+        / NeuraSelf / Neura / Zelda-System / bot_name) and a blank or old avatar are rewritten; `url`, `ping_user_id`, `pet_ranks`
+        and `events` are never touched.
+    - signature: needs_boss_guild_migration(cfg)
+      role: Return True if *cfg* carries legacy boss guild flags awaiting conversion to `guild_mode`.
+    - signature: migrate_to_flat_schema(raw_cfg)
+      role: 'Alias: migrate_to_v245_schema (backward compat).'
+    - signature: migrate_and_compact_account_override(global_cfg, account_cfg)
+      role: Migrate a per-account config (legacy or sparse canonical) into a minimal sparse diff.
+    - signature: migrate_config_directory(config_dir)
+      role: Idempotently migrate & slim config files in `config_dir`.  - settings.json -> global_settings.json (serialized
+        via USER_DEFAULTS; never re-injects INTERNAL_DEFAULTS) - Extracts legacy JSON captcha secrets into `config/captcha.toml`
+        - Migrates `config/proxies.json` -> `config/proxies.txt` (archiving
+  dependencies:
+    internal:
+    - core.defaults
+    - utils.atomic_io
+  references:
+  - label: arc42 Building Block View
+    ref: architecture/arc42.md#05-building-block-view
+- id: utils/history_tracker
+  subsystem: Shared Utilities & Persistence
+  scale: Large (Core Subsystem)
+  baseline: Build b421
+  purpose: Internal shared utilities & persistence component for Zelda System.
+  invariants:
+  - Dedicated `BatchedSQLiteWorker` thread groups up to `BATCH_LIMIT = 200` writes per transaction (`POLL_SECONDS = 0.05s`).
+  - Each statement executes inside a SQLite `SAVEPOINT` so one bad row never rolls back sibling writes.
+  - WAL mode (`synchronous=NORMAL`, `busy_timeout=10000`) with explicit `PRAGMA wal_checkpoint(TRUNCATE)` on clean exit.
+  constants:
+    HISTORY_FILE: '''data/zelda_history.db'''
+    LEGACY_HISTORY_FILE: '''data/history.json'''
+    POLL_SECONDS: '0.05'
+    BATCH_LIMIT: '200'
+  interface:
+    classes:
+    - name: BatchedSQLiteWorker
+      description: Dedicated background aiosqlite writer batching up to 200 writes per commit.
+      methods:
+      - signature: __init__(self, db_path, keep_open)
+      - signature: enqueue(self, op, params, wait)
+      - signature: update_database(self, sql, params, wait)
+      - signature: async enqueue_async(self, op, params)
+      - signature: flush(self, timeout)
+      - signature: stop(self, timeout)
+    functions:
+    - signature: flush_writes(timeout, db_path)
+    - signature: shutdown_workers(timeout)
+    - signature: migrate_legacy_history_db(new_path, legacy_path)
+      role: 'Move data/neura_history.db (+ -wal/-shm) to data/zelda_history.db when the new file does not exist yet.  Zero
+        data loss: files are renamed (not copied/truncated); if the target already exists nothing is touched.'
+    - signature: get_db(db_path)
+    - signature: init_db(db_path)
+    - signature: migrate_legacy_json()
+    - signature: load_history()
+    - signature: start_session(history_data, user_id, db_path, wait)
+    - signature: end_session(history_data, user_id, db_path, wait)
+    - signature: track_command(history_data, cmd_type, user_id, db_path, wait)
+    - signature: track_cash(history_data, amount, user_id, db_path, wait)
+    - signature: get_session_stats(history_data, user_id, db_path)
+    - signature: get_all_time_stats(history_data, user_id, db_path)
+    - signature: get_analytics_data(start_date, end_date, user_id, db_path)
+    - signature: get_topgg_vote(user_id, db_path)
+      role: Return the `topgg_votes` row for `user_id`, or None.
+    - signature: upsert_topgg_session(user_id, session_token, cookies_json, session_expires_at, db_path)
+      role: Create or update Top.gg session credentials for `user_id`.
+    - signature: record_topgg_vote(user_id, last_vote_at, next_vote_at, total_votes, db_path, retry_after)
+      role: Record a completed vote or synced cooldown for `user_id` (preserving retry_after=0 on success).
+    - signature: record_topgg_retry(user_id, retry_after, db_path)
+      role: Persist temporary 429/error retry backoff without clobbering genuine next_vote_at or last_vote_at.
+    - signature: clear_topgg_session(user_id, db_path)
+      role: Clear stale cached Top.gg session credentials without resetting vote timestamps.
+    - signature: has_joined_giveaway(user_id, message_id, db_path)
+      role: Return True if `user_id` already recorded joining `message_id`.
+    - signature: record_joined_giveaway(user_id, message_id, joined_at, db_path)
+      role: Record a joined giveaway for `user_id`; returns False if already present.
+    - signature: list_joined_giveaways(user_id, limit, db_path)
+      role: Return recently joined giveaway message IDs for `user_id`.
+    - signature: async async_track_command(history_data, cmd_type, user_id, db_path, wait)
+    - signature: async async_track_cash(history_data, amount, user_id, db_path, wait)
+  dependencies:
+    internal: []
+    external_roles:
+    - aiosqlite
+    - concurrent
+  references:
+  - label: 'ADR-0006: Batched SQLite WAL Writer'
+    ref: architecture/decisions.md#adr-0006
+  - label: SQLite WAL Data Model (DBML)
+    ref: schemas/data/zelda_history.dbml
+  - label: arc42 Building Block View
+    ref: architecture/arc42.md#05-building-block-view
+- id: utils/misspell
+  subsystem: Shared Utilities & Persistence
+  scale: Compact
+  baseline: Build b421
+  purpose: Human-like typo generator for stealth command simulation.
+  interface:
+    functions:
+    - signature: swap_letter(word, rng)
+    - signature: replace_with_neighbor(word, rng)
+    - signature: double_letter(word, rng)
+    - signature: one_out(word, rng)
+    - signature: add_random_end_noise(word, rng)
+    - signature: misspell_word(word, rng)
+      role: Return a plausible typo variant of `word`.
+    - signature: misspell_command(command, rng)
+      role: Generate a guaranteed-different typo variant for a command string.
+  dependencies:
+    internal: []
+    external_roles:
+    - string
+  references:
+  - label: arc42 Building Block View
+    ref: architecture/arc42.md#05-building-block-view
+- id: utils/platform
+  subsystem: Shared Utilities & Persistence
+  scale: Compact
+  baseline: Build b421
+  purpose: Internal shared utilities & persistence component for Zelda System.
+  interface:
+    functions:
+    - signature: is_termux()
+    - signature: get_platform()
+    - signature: get_python_cmd()
+  dependencies:
+    internal: []
+  references:
+  - label: arc42 Building Block View
+    ref: architecture/arc42.md#05-building-block-view
+- id: utils/proxy_manager
+  subsystem: Shared Utilities & Persistence
+  scale: Large (Core Subsystem)
+  baseline: Build b421
+  purpose: 'Proxy storage, universal 6-format line parser, lazy bounded-parallel AutoProtocol probing, and fail-closed aiohttp/curl_cffi
+    proxy isolation. File ownership: - `config/proxies.txt`: human-editable source of truth (1 proxy per line + # comments)
+    - `data/proxy_state.json`: runtime metadata (status, last_check, latency_ms, detected_protocol, detected_at, enabled,
+    assigned_to, legacy_id_aliases)'
+  invariants:
+  - Parses 6 proxy text formats (`host:port`, `user:pass@host:port`, `host:port@user:pass`, `host:port:user:pass`, `user:pass:host:port`,
+    `protocol://...`) with `#` comments.
+  - '`AutoProtocol` probes schemes in order `socks5 -> http -> socks4` when omitted.'
+  - Decouples runtime health telemetry (`data/proxy_state.json`) from editable `config/proxies.txt`.
+  constants:
+    DEFAULT_PROXY_TYPE: '''socks5'''
+    AUTO_PROTOCOL: '''auto'''
+    AUTO_PROTOCOL_TIMEOUT_SECONDS: '2.8'
+    AUTO_PROTOCOL_CONCURRENCY: '10'
+  interface:
+    classes:
+    - name: ProxyConfigurationError
+      description: Raised when an account proxy is configured but cannot be safely initialized.
+    functions:
+    - signature: make_proxy_id(host, port, username, password, protocol)
+      role: Return deterministic `px_<8-hex>` ID for a normalized proxy entry.
+    - signature: parse_proxy_line(line)
+      role: 'Parse a single proxy line in any of the 6 universal formats.  Supported formats: 1. `host:port` 2. `user:pass@host:port`
+        3. `host:port@user:pass` 4. `user:pass:host:port` 5. `host:port:user:pass` 6. `protocol://...` (`http`, `https`, `socks4`,
+        `socks5`, `socks5h`) with `host:port`, `user:pass@host:p'
+    - signature: format_proxy_line(proxy_dict)
+      role: Serialize a proxy dict back to a clean canonical line for `config/proxies.txt`.
+    - signature: load_proxy_state()
+      role: Load runtime proxy metadata & protocol cache from `data/proxy_state.json`.
+    - signature: save_proxy_state(state_data)
+      role: Atomically persist runtime proxy metadata to `data/proxy_state.json`.
+    - signature: load_proxies()
+      role: Load proxies from `config/proxies.txt` overlaid with `data/proxy_state.json`.
+    - signature: save_proxies(proxies)
+      role: Persist proxy lines to `config/proxies.txt` and metadata to `data/proxy_state.json`.
+    - signature: load_accounts()
+    - signature: save_accounts(accounts)
+    - signature: build_proxy_url(proxy_dict, include_auth)
+    - signature: get_proxy_auth(proxy_dict)
+    - signature: get_proxy_by_id(proxy_id)
+    - signature: protocol_is_resolved(proxy_dict)
+      role: True when `proxy_dict` has a concrete protocol (explicit scheme or a fresh AutoProtocol result).
+    - signature: proxies_file_has_entries()
+      role: Return True when config/proxies.txt lists at least one proxy line (comments and blanks ignored).  Raises `OSError`
+        or `UnicodeDecodeError` when the file exists but cannot be read, so callers can fail closed instead of treating an
+        unreadable list as "no proxies".
+    - signature: proxies_signature()
+      role: Cheap change token (mtime and size) for proxies.txt and proxy_state.json.
+    - signature: resolve_account_proxy(account)
+      role: 'Resolve an account''s configured proxy synchronously with strict fail-closed enforcement.  Raises `ProxyConfigurationError`
+        if: - `account["proxy_id"]` is configured (non-empty and not `"direct"`/`"none"`) but missing or disabled in `config/proxies.txt`.
+        - The proxy has unresolved `auto` protocol (pr'
+    - signature: bulk_import(text)
+    - signature: async resolve_proxy_protocol(proxy_dict, force_probe, timeout, probe_fn)
+      role: 'Resolve concrete protocol for `proxy_dict` using lazy AutoProtocol probing.  - Explicit scheme (`http`, `https`,
+        `socks4`, `socks5`, `socks5h`): returns immediately with ZERO probing. - Schemeless (`auto`): checks cached `detected_protocol`
+        (7-day TTL) unless `force_probe=True`; otherwise probes `so'
+    - signature: async resolve_account_proxies_async(accounts, max_concurrency, timeout, probe_fn)
+      role: Lazily probe ONLY uncached `auto` proxies assigned to enabled accounts (bounded parallel).
+    - signature: async test_proxy(proxy_dict, timeout, probe_fn)
+    - signature: async test_all_proxies(max_concurrency, timeout, probe_fn)
+    - signature: auto_assign()
+    - signature: remove_proxy(proxy_id)
+    - signature: remove_all_proxies()
+  dependencies:
+    internal:
+    - core.state
+    - utils.atomic_io
+  references:
+  - label: Proxy Format Specification
+    ref: schemas/config/
+  - label: arc42 Building Block View
+    ref: architecture/arc42.md#05-building-block-view
+- id: utils/quest_ocr/get_quest_details
+  subsystem: Quest OCR Extractors
+  scale: Medium-Large
+  baseline: Build b421
+  purpose: Download OwO Components V2 media gallery cards, stage to disk, and parse 2-pass OCR rows.
+  interface:
+    functions:
+    - signature: cleanup_orphan_ocr_files(staging_dir)
+      role: Remove leftover staged OCR image or `.part` files from interrupted runs.
+    - signature: build_staged_ocr_filename(username, user_id, sweep_id, cmd, tab, idx, ts_ms)
+      role: Build collision-proof explicit staged filename for an account/sweep/tab image slot.
+    - signature: is_valid_image_bytes(data)
+      role: Verify non-empty PNG, JPEG, or WebP magic header.
+    - signature: write_staged_image_atomic(data, filename, staging_dir)
+      role: Atomically write validated image bytes to `<staging_dir>/<filename>` via `.part` -> `os.replace`.
+    - signature: extract_all_board_media(message, components)
+      role: 'Extract all board image candidates in priority order: media_gallery (12) -> thumbnail (11) -> file (13) -> attachments
+        -> embeds.'
+    - signature: media_from_components(components)
+      role: Extract highest-priority media `{proxy_url, url}` from Components V2 nodes.
+    - signature: async download_media_bytes(media, fetcher)
+      role: Download image bytes preferring `proxy_url` (`media.discordapp.net`), falling back to `url`.
+    - signature: async download_board_image(message, media, fetcher, message_fetcher)
+      role: Fetch quest board image immediately, falling back once to re-fetching the message on 404.
+    - signature: make_bot_cdn_fetcher(bot, diagnostics)
+      role: Build a proxy-safe async `url -> bytes \
+    - signature: extract_quests(ocr_results)
+      role: Pair quest title lines and deduplicated `current/total` counters by vertical proximity.
+    - signature: async quests_from_bytes(image_bytes, tesseract_path)
+      role: Run local 2-pass OCR off the event loop (bounded concurrency) and extract quest rows.
+    - signature: async ocr_staged_file_sequential(filepath, tesseract_path)
+      role: Run sequential (Semaphore(1)) local 2-pass OCR on a staged disk image file.
+    - signature: async download_and_ocr_board_staged(message, components, fetcher, message_fetcher, username, user_id, sweep_id,
+        cmd, ...)
+      role: Download board image -> stage with explicit collision-proof filename -> OCR sequentially -> always delete.
+    - signature: async download_and_ocr_profile_card_staged(message, components, fetcher, message_fetcher, username, user_id,
+        staging_dir, tesseract_path)
+      role: Download an OwO profile/level card image -> stage to disk -> OCR sequentially -> always delete.
+  dependencies:
+    internal:
+    - utils.quest_ocr
+    external_roles:
+    - aiohttp
+    - types
+  references:
+  - label: arc42 Building Block View
+    ref: architecture/arc42.md#05-building-block-view
+- id: utils/quest_ocr/local_ocr
+  subsystem: Quest OCR Extractors
+  scale: Medium-Large
+  baseline: Build b421
+  purpose: Local 2-pass Tesseract OCR reader for OwO quest & checklist PNG cards.
+  constants:
+    OCR_TIMEOUT_SECONDS: '25'
+    POSIX_PATHS: ('/usr/bin/tesseract', '/usr/local/bin/tesseract', str)
+  interface:
+    functions:
+    - signature: invalidate_tesseract_cache()
+      role: Clear cached Tesseract executable discovery results.
+    - signature: get_last_ocr_error()
+      role: Return the most recent OCR failure/unavailability reason, or '' when ready.
+    - signature: ocr_available()
+    - signature: portable_dir()
+    - signature: find_tesseract(config_path)
+      role: Locate Tesseract executable across Windows, Linux, and Termux and configure pytesseract.
+    - signature: tesseract_ready(tesseract_path)
+      role: Return True if Pillow, pytesseract, and a valid Tesseract binary are available.
+    - signature: get_text_from_image_local(image_bytes, tesseract_path)
+      role: Run 2-pass local Tesseract OCR on PNG bytes, returning `[{text, x_axis, y_axis}]` or `None`.
+    - signature: ocr_staged_image_file(filepath, tesseract_path)
+      role: Run 2-pass local Tesseract OCR directly on a staged image file on disk.  Uses a context manager so Windows file
+        handles are guaranteed closed before deletion.
+    - signature: ocr_profile_card_file(filepath, tesseract_path)
+      role: Run lightweight local Tesseract OCR on a staged profile/level PNG card on disk.  Returns extracted plain text
+        (combining PSM 6 and sparse-text PSM 11 if needed) or `None`. Uses a context manager so Windows file handles are guaranteed
+        closed before deletion.
+  dependencies:
+    internal: []
+  references:
+  - label: arc42 Building Block View
+    ref: architecture/arc42.md#05-building-block-view
+- id: utils/quest_ocr/quest_types
+  subsystem: Quest OCR Extractors
+  scale: Medium-Large
+  baseline: Build b421
+  purpose: Canonical OwO quest & checklist classification across OCR cards and V2/embed text.
+  interface:
+    functions:
+    - signature: normalize_quest_phrase(text)
+      role: Lowercase quest text with markdown, custom emojis, and leading row numbers removed.
+    - signature: strip_counts(text)
+      role: Remove embedded integers so count-based tasks map to one canonical phrase.
+    - signature: match_quest_key(text)
+      role: Match a possibly noisy OCR or V2 phrase to its canonical `QUEST_IDS` key.
+    - signature: lookup_quest(text)
+      role: Return `QUEST_IDS` metadata dict for `text`, or `{}` when unknown.
+    - signature: extract_emote_verb(text)
+      role: Return an explicit OwO emote verb mentioned in a quest description, or None.
+    - signature: extract_gamble_mode(text)
+      role: Return explicit gamble subcommand ('cf', 'slots', 'bj') if required by quest text, else None.
+    - signature: shares_progress(quest_id)
+    - signature: is_passive(quest_id)
+    - signature: quest_delay_rank(quest_id)
+    - signature: classify_quests(fresh_quests)
+      role: Split extracted OCR quest rows into `(recognized, unknown)` preserving board order.
+    - signature: parse_v2_multiline_quest_rows(text_blocks)
+      role: Parse numbered multi-line Text-Mode quest blocks into raw quest rows.  `text_blocks` is a list of lines (or text
+        blobs containing newlines). Each row has `slot`, `pos`, `raw_title`, `title`, `description`, `quest` (`"title description"`
+        for :func:`classify_quests`), `current`, `total`, `complete`, `
+    - signature: is_v2_all_claimed_quests_board(text_lines, claim_ok)
+      role: 'Return True when a V2 Quests tab shows only claimed slot(s) and zero active quests.  Strict safety invariant:
+        returns False for blank, unparseable, or OCR-failed boards that lack explicit `CLAIMED` / `Rewards earned` / `finished
+        all of your quests` markers, or whenever any active unclaimed quest row'
+    - signature: evaluate_quest_solvability(row, bot, fleet_bots, now)
+      role: Evaluate quest solvability; delegates to :func:`core.quest_reroll.evaluate_quest_solvability`.
+  dependencies:
+    internal: []
+  references:
+  - label: arc42 Building Block View
+    ref: architecture/arc42.md#05-building-block-view
+- id: utils/utils
+  subsystem: Shared Utilities & Persistence
+  scale: Compact
+  baseline: Build b421
+  purpose: Internal shared utilities & persistence component for Zelda System.
+  interface:
+    functions:
+    - signature: format_seconds(seconds)
+  dependencies:
+    internal: []
+  references:
+  - label: arc42 Building Block View
+    ref: architecture/arc42.md#05-building-block-view
+- id: utils/vote_pacer
+  subsystem: Shared Utilities & Persistence
+  scale: Compact
+  baseline: Build b421
+  purpose: Thread-safe bounded concurrency vote pacer.
+  interface:
+    classes:
+    - name: VotePacer
+      description: Coordinate vote dispatch across threads/event-loops.
+      methods:
+      - signature: __init__(self, stack_size, stagger_min, stagger_max)
+      - signature: active_count(self)
+      - signature: update_limits(self, stack_size, stagger_min, stagger_max)
+      - signature: stack_size(self)
+      - signature: async slot(self, check_stopped)
+    functions:
+    - signature: get_or_create_pacer(stack_size, stagger_min, stagger_max)
+    - signature: reset_global_pacer()
+  dependencies:
+    internal: []
+  references:
+  - label: arc42 Building Block View
+    ref: architecture/arc42.md#05-building-block-view

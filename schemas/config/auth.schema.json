@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://zelda-system.example/schemas/config/auth.schema.json",
+  "title": "config/auth.json",
+  "description": "Control-plane RBAC identity store (schema_version = 2). Managed atomically by web_platform/auth and zelda_users.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "secret_key",
+    "users"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 2,
+      "description": "Fixed schema version integer."
+    },
+    "secret_key": {
+      "type": "string",
+      "minLength": 16,
+      "description": "CSPRNG signing material (known placeholders rejected at startup)."
+    },
+    "users": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "email",
+          "display_name",
+          "role",
+          "password_hash",
+          "created_at"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string",
+            "maxLength": 254,
+            "description": "Normalized case-insensitive login identifier (username 3-64 chars without spaces/@/quotes or email <= 254 chars)."
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "admin",
+              "operator"
+            ]
+          },
+          "password_hash": {
+            "type": "string",
+            "description": "Password hash derived via scrypt (fallback pbkdf2:sha256:600000). Raw password policy length [8, 256]."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,158 @@
+subsystem: entrypoints
+baseline: Build b421
+mode: PURE-ARCHITECTURE
+module_count: 6
+modules:
+- id: platform_launchers
+  details:
+    supported_runtime_classes: |-
+      | Environment Class | Isolation Strategy | OCR Provisioning Strategy | AutoVote Backend Policy | Exit-`75` Supervision |
+      | :--- | :--- | :--- | :--- | :--- |
+      | **Desktop (`Windows 10/11`)** | Dedicated local virtual environment | Portable local Tesseract bundle (no elevation required) | `browser` (headless) or `http` | Cooldown `3s`, relaunch cleanly; pause on fatal non-zero exit |
+      | **Headless Server (`Linux / Debian 13`)** | Strict isolated virtual environment (PEP 668 compliant) | System OCR package with English language data | `browser` when host RAM `>= 1800 MB`, else `http` | Cooldown `5s`, automatic restart on exit `75` |
+      | **Mobile ARM64 (`Android Termux`)** | Virtual environment inheriting prebuilt native image/crypto/numpy libraries | System package + fast English tessdata | **`http` strictly** (headless Chromium skipped) | Wake-lock held across lifecycle; cooldown `5s`, restart on exit `75` |
+    operating_modes: |-
+      1. **Integrated Fleet Mode**: Launches both fleet orchestrator and web control plane.
+      2. **Standby Mode**: Boots gateway connections and control plane without dispatching farm commands until explicitly resumed.
+      3. **Configuration-Only Mode**: Launches the web control plane alone without opening Discord gateway sessions.
+    signal_exit_code_semantics: |-
+      - `0`: Graceful operator-requested shutdown.
+      - `75`: Intentional **session-cycle restart** emitted by [`core/session_cycle`](core/session_cycle.md) after flushing storage workers, checkpointing SQLite WAL, and writing clean UIDs to `data/resume_accounts.json`.
+      - Any other non-zero exit: Fatal startup/runtime fault — supervisor stops auto-restarting for inspection.
+- id: run_dashboard
+  subsystem: Bootstrap & Entrypoints
+  scale: Medium
+  baseline: Build b421
+  purpose: 'Zelda System - standalone Web Dashboard launcher (Dashboard-Only Mode). Run: python run_dashboard.py [--host 0.0.0.0]
+    [--port 8000] [--open] Starts ONLY the Flask dashboard. No ZeldaBot is created, nothing logs into Discord, no farming
+    loop runs. Accounts from config/accounts.json are shown as `Offline / Standby (Dashboard-Only Mode)`. Standalone & deletable:
+    nothing in the project imports this file.'
+  constants:
+    STANDBY_LABEL: '''Offline / Standby (Dashboard-Only Mode)'''
+  interface:
+    classes:
+    - name: StandbyAccount
+      description: Inert stand-in so the dashboard lists an account that is NOT running. Never connects anywhere.
+      methods:
+      - signature: __init__(self, name, user_id, proxy_id, loop)
+      - signature: is_paused_by(self, _reason)
+      - signature: pause(self, *_a)
+      - signature: resume(self, *_a)
+      - signature: log(self, *_a)
+      - signature: async sync_settings(self, *_a)
+    functions:
+    - signature: init_environment()
+      role: Safe, non-destructive init. Returns number of enabled accounts loaded (no bots started).
+    - signature: main()
+  dependencies:
+    internal: []
+    external_roles:
+    - argparse
+    - socket
+    - webbrowser
+  references:
+  - label: arc42 Building Block View
+    ref: architecture/arc42.md#05-building-block-view
+- id: zelda
+  subsystem: Bootstrap & Entrypoints
+  scale: Medium
+  baseline: Build b421
+  purpose: Zelda System — Multi-Account OwO Fleet Automation Entry Point
+  interface:
+    functions:
+    - signature: show_banner()
+    - signature: detect_platform()
+    - signature: run_dashboard()
+    - signature: async main()
+    - signature: run_cli()
+  dependencies:
+    internal:
+    - core
+    - core.bot
+    - core.state
+    - dashboard.app
+    - modules.file_logger
+    - modules.webhook_manager
+    - utils
+    - zelda_engines.setup_engine
+    external_roles:
+    - rich
+  references:
+  - label: arc42 Building Block View
+    ref: architecture/arc42.md#05-building-block-view
+- id: zelda_setup
+  subsystem: Bootstrap & Entrypoints
+  scale: Medium-Large
+  baseline: Build b421
+  purpose: Zelda System — Setup & Account/Proxy Manager CLI
+  interface:
+    functions:
+    - signature: clean_screen()
+    - signature: show_accounts(accounts)
+    - signature: async account_manager(add_only)
+    - signature: show_proxies_table()
+    - signature: async proxy_manager_cli(bulk_only)
+    - signature: async setup_menu()
+    - signature: async quick_start()
+    - signature: main()
+  dependencies:
+    internal:
+    - core.state
+    - modules.webhook_manager
+    - zelda_ascii.zelda_ascii
+    - zelda_engines.setup_engine
+    external_roles:
+    - argparse
+  references:
+  - label: arc42 Building Block View
+    ref: architecture/arc42.md#05-building-block-view
+- id: zelda_users
+  subsystem: Bootstrap & Entrypoints
+  scale: Compact
+  baseline: Build b421
+  purpose: 'Zelda-Web user manager (multi-user email + password auth store). Examples: python zelda_users.py add --username
+    admin --name "Admin" --role admin python zelda_users.py add --username banminh --name "Friend" --role operator (--email
+    works the same way: the login id may be a username or an email address) python zelda_users.py list python zelda_users.py
+    passwd --email friend@example.com python zelda_users.py role --email friend@example.com --role admin python zelda_users.py
+    disable --email friend@example.com python zelda_users.py enable --email friend@example.com python zelda_users.py delete
+    --email friend@example.com Password hashes are never printed. Use `--auth-file` (or `ZELDA_AUTH_FILE`) to target another
+    file.'
+  interface:
+    functions:
+    - signature: build_parser()
+    - signature: run(args)
+    - signature: main(argv)
+  dependencies:
+    internal:
+    - web_platform.auth
+    - web_platform.bootstrap
+    external_roles:
+    - argparse
+    - getpass
+  references:
+  - label: arc42 Building Block View
+    ref: architecture/arc42.md#05-building-block-view
+- id: zelda_web
+  subsystem: Bootstrap & Entrypoints
+  scale: Medium
+  baseline: Build b421
+  purpose: 'Zelda-Web entrypoint: dashboard-first runtime (Waitress + Flask + FleetManager). The web UI is always started
+    first and stays alive with 0 accounts, in `--standby` mode and after `stop-all`. Exit codes: 0 = clean stop (SIGINT/SIGTERM),
+    75 = session-cycle clean restart request, 1 = could not bind the port. python zelda_web.py [--host 127.0.0.1] [--port
+    8100] [--standby] [--open] [--public-url URL] tap-to-solve link to captcha webhooks and is accepted by the same-origin
+    request check).'
+  constants:
+    DEFAULT_HOST: '''127.0.0.1'''
+    DEFAULT_PORT: '8100'
+  interface:
+    functions:
+    - signature: parse_args(argv)
+    - signature: main(argv)
+  dependencies:
+    internal: []
+    external_roles:
+    - argparse
+    - webbrowser
+  references:
+  - label: arc42 Building Block View
+    ref: architecture/arc42.md#05-building-block-view

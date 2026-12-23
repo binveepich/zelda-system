@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://zelda-system.example/schemas/config/proxies.schema.json",
+  "title": "config/proxies.txt (logical format specification)",
+  "description": "Line-delimited plain-text proxy pool ('#' comments). Health telemetry and resolved protocol live separately in data/proxy_state.json.",
+  "type": "object",
+  "properties": {
+    "supported_entry_forms": {
+      "type": "array",
+      "const": [
+        "host:port",
+        "user:pass@host:port (doc form only)",
+        "host:port@user:pass (doc form only)",
+        "host:port:user:pass",
+        "user:pass:host:port",
+        "<scheme>://<entry> where scheme in {http, https, socks4, socks5, socks5h}"
+      ]
+    },
+    "auto_protocol_order": {
+      "type": "array",
+      "const": [
+        "socks5",
+        "http",
+        "socks4"
+      ],
+      "description": "Deterministic probe sequence applied by utils/proxy_manager when a line omits an explicit scheme."
+    },
+    "state_separation": {
+      "type": "string",
+      "const": "data/proxy_state.json"
+    }
+  }
+}

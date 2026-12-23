@@ -1,0 +1,274 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://zelda-system.example/schemas/config/global_settings.schema.json",
+  "title": "config/global_settings.json (Tier 1 User Settings)",
+  "description": "Mirrors the exact user-tier key hierarchy enforced by assert_user_tier.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "core": {
+      "type": "object",
+      "description": "Command prefix preserved verbatim across full/shortform variants.",
+      "properties": {
+        "prefix": {
+          "type": "string",
+          "default": "owo "
+        }
+      }
+    },
+    "multi_account": {
+      "type": "object",
+      "description": "Fleet standby boot and clean exit-75 cycling schedule.",
+      "properties": {
+        "start_idle": {
+          "type": "boolean"
+        },
+        "session_cycle": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "after_minutes": {
+              "type": "number"
+            },
+            "rest_minutes": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            }
+          }
+        }
+      }
+    },
+    "stealth": {
+      "type": "object",
+      "description": "Pacing jitter, breaks, and gateway-preserving sleep windows (typing_enabled, speed_preset, adaptive_slowdown, human_break.*, deepsleep.*)."
+    },
+    "security": {
+      "type": "object",
+      "description": "Captcha handling and platform alert switches (enabled, open_captcha_url_on_pc, open_captcha_url_on_mobile, notifications.{desktop,mobile}.*, captcha_solver.enabled)."
+    },
+    "webhook": {
+      "type": "object",
+      "description": "Sky-Blue (#0EA5E9) alert routing and filters (enabled, url, username, avatar_url, ping_on_bot_captcha, ping_on_huntbot_captcha, ping_user_id, pet_ranks[], events.*).",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "url": {
+          "type": "string"
+        },
+        "username": {
+          "type": "string"
+        },
+        "avatar_url": {
+          "type": "string"
+        },
+        "ping_on_bot_captcha": {
+          "type": "boolean"
+        },
+        "ping_on_huntbot_captcha": {
+          "type": "boolean"
+        },
+        "ping_user_id": {
+          "type": "string"
+        },
+        "pet_ranks": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "events": {
+          "type": "object",
+          "properties": {
+            "rare_pet": {
+              "type": "boolean"
+            },
+            "captcha": {
+              "type": "boolean"
+            },
+            "captcha_solved": {
+              "type": "boolean"
+            },
+            "daily": {
+              "type": "boolean"
+            },
+            "boss": {
+              "type": "boolean"
+            },
+            "rare_boxes": {
+              "type": "boolean"
+            },
+            "vote": {
+              "type": "boolean"
+            }
+          }
+        }
+      }
+    },
+    "auto_vote": {
+      "type": "object",
+      "description": "Decoupled Top.gg AutoVote policy.",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "webhook_notify": {
+          "type": "boolean"
+        },
+        "cooldown_hours": {
+          "type": "number",
+          "default": 12
+        },
+        "use_account_proxy": {
+          "type": "boolean"
+        }
+      }
+    },
+    "reactionBot": {
+      "type": "object",
+      "description": "Automated command reaction triggers.",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "hunt_and_battle": {
+          "type": "boolean"
+        },
+        "owo": {
+          "type": "boolean"
+        },
+        "pray_and_curse": {
+          "type": "boolean"
+        },
+        "cooldown": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        }
+      }
+    },
+    "level_grind": {
+      "type": "object",
+      "description": "Level grinding and natural group conversation controls (enabled, cooldown[2], min_length, max_length, group_chat_enabled, group_chat_channels[], group_chat_max_lines_per_hour, group_chat_night_slowdown)."
+    },
+    "utilities": {
+      "type": "object",
+      "description": "Periodic channel rotation (autochannel.{enabled, cooldown[2], channels[]})."
+    },
+    "gambling": {
+      "type": "object",
+      "description": "Guardrails for gambling cogs (min_balance, max_balance, bet_strategy, max_bet)."
+    },
+    "eco_automation": {
+      "type": "object",
+      "description": "Non-destructive preset selector and eco thresholds.",
+      "properties": {
+        "preset": {
+          "type": "string",
+          "enum": [
+            "custom",
+            "farm",
+            "eco",
+            "eco_huntbot",
+            "eco_farm_auto",
+            "eco_farm_auto_huntbot"
+          ]
+        },
+        "lootbox_threshold": {
+          "type": "integer",
+          "default": 100
+        },
+        "gem_dormancy_enabled": {
+          "type": "boolean"
+        }
+      }
+    },
+    "commands": {
+      "type": "object",
+      "description": "Per-feature schedules, targets, limits, and safety thresholds.",
+      "properties": {
+        "owo": {
+          "type": "object"
+        },
+        "hunt": {
+          "type": "object"
+        },
+        "battle": {
+          "type": "object"
+        },
+        "curse": {
+          "type": "object"
+        },
+        "pray": {
+          "type": "object"
+        },
+        "cookie": {
+          "type": "object"
+        },
+        "daily": {
+          "type": "object"
+        },
+        "check_balance": {
+          "type": "object"
+        },
+        "coinflip": {
+          "type": "object"
+        },
+        "slots": {
+          "type": "object"
+        },
+        "blackjack": {
+          "type": "object"
+        },
+        "sell_sac": {
+          "type": "object"
+        },
+        "gems": {
+          "type": "object"
+        },
+        "giveaway": {
+          "type": "object"
+        },
+        "huntbot": {
+          "type": "object"
+        },
+        "open": {
+          "type": "object"
+        },
+        "checklist": {
+          "type": "object"
+        },
+        "quest": {
+          "type": "object"
+        },
+        "rpp": {
+          "type": "object"
+        },
+        "shop": {
+          "type": "object"
+        },
+        "boss": {
+          "type": "object"
+        },
+        "cash_transfer": {
+          "type": "object"
+        },
+        "weapon": {
+          "type": "object"
+        },
+        "team_builder": {
+          "type": "object"
+        }
+      }
+    }
+  }
+}

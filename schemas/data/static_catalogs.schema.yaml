@@ -1,0 +1,24 @@
+baseline: Build b421
+catalogs:
+- name: battle_species
+  consumers:
+  - cogs/team_builder
+  role: Pet species stat metadata used to score and fill Boss/Team slots (1-3).
+- name: battle_weapons
+  consumers:
+  - cogs/weapon
+  - cogs/team_builder
+  role: Weapon traits and rarity classes supporting B2 guard and Team Builder selection.
+- name: level_dialogues
+  consumers:
+  - cogs/level_quotes
+  - core/group_chat
+  role: Localized conversational pools enforcing 3-day non-repetition windows during Group Level Chat.
+- name: webhook_templates
+  consumers:
+  - modules/webhook_manager
+  role: Default title/description/footer templates for system_startup and 7 event types (supports optional user override).
+- name: zelda_quotes
+  consumers:
+  - cogs/level_quotes
+  role: Fallback quote corpus for level-grinding lanes.

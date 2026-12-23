@@ -1,0 +1,19 @@
+baseline: Build b421
+mode: PURE-ARCHITECTURE
+note: Zero binary .onnx weights stored in repository.
+models:
+- id: best.onnx
+  role: Tier 1 (Local Zero-Cost) image captcha inference engine inside modules/captcha_solver
+  target: OwO letterword image captchas (3-8 character window) before escalating to external providers or manual operator
+    input.
+  runtime_discipline:
+    shared_single_cpu_session: true
+    reuse_across_accounts: 2-100
+    preprocessing:
+    - In-memory contrast normalization
+    - Grayscale/threshold preparation
+    - Non-maximum suppression (NMS)
+    - Left-to-right character decoding (3-8 chars)
+    graceful_degradation: On ARM64/Termux nodes lacking prebuilt ONNX runtime packages, skips local inference cleanly and
+      delegates to external solvers (config/captcha.toml) or manual web control-plane modal.
+    strict_isolation: Strictly for bot-suspicion image captchas — never conflated with HuntBot BEEP BOOP password prompts.
