@@ -1,2 +1,10 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# Keep GitHub Languages sidebar empty (pure architecture specification only)
+*.md linguist-documentation linguist-detectable=false
+*.yaml linguist-detectable=false
+*.yml linguist-detectable=false
+*.json linguist-detectable=false
+*.mmd linguist-detectable=false
+*.dbml linguist-detectable=false

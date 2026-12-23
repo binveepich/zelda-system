@@ -120,6 +120,13 @@ zelda-system/
 
 ---
 
-## 4. Giấy phép
+## 4. Nguồn gốc & Ghi công (Lineage & Credits)
+
+- **Dự án gốc (Upstream Base)**: [**`routo-loop/neura-self`**](https://github.com/routo-loop/neura-self) — tác giả gốc: **`routo-loop`** (`Aka - Dev ROUTO`), phát hành theo giấy phép **GNU GPL v3.0**.
+- **Hướng phát triển của kho này**: **Zelda System (`Build b421`)** khởi nguồn từ ý tưởng nền tảng của `neura-self`, sau đó được tái thiết kế và mở rộng thành kiến trúc điều phối đa tài khoản quy mô lớn hơn nhiều (multi-account coordinators, `WaveShield`, `EcoAutomation`, `MoneyFlow` SQLite WAL, `ZBAK1`, RBAC control plane, v.v.). Repository công khai này chỉ lưu **bộ đặc tả kiến trúc thuần túy** (`PURE-ARCHITECTURE`, `0` mã nguồn thực thi) để tôn trọng giấy phép và chia sẻ góc nhìn thiết kế hệ thống.
+
+---
+
+## 5. Giấy phép
 
 Xem toàn văn tại tệp [LICENSE](LICENSE) (GNU General Public License v3.0).
