@@ -1,0 +1,652 @@
+domain: core/coordinators-and-eco
+baseline: Build b421
+mode: PURE-ARCHITECTURE
+summary: Fleet coordinators (boss, quest, reroll, battle_friend, group_chat), eco automation, quotas & money ledger.
+module_count: 13
+modules:
+- id: core/battle_friend
+  subsystem: Core Orchestration Layer
+  scale: Medium-Large
+  baseline: Build b421
+  purpose: Kranus-grade send-confirmed mutual pairing for OwO 'Battle with a friend' quests.
+  constants:
+    SEND_TIMEOUT: '120.0'
+    ACCEPT_DELAY: (3.0, 5.0)
+    BETWEEN_BATTLES: (8.0, 12.0)
+    SAME_PARTNER_GAP: '16.0'
+    CHALLENGE_WAIT: '12.0'
+  interface:
+    functions:
+    - signature: is_duel_active(owner_id)
+      role: Return True while `battle_friend.run_session` actively manages accept flow for `owner_id`.
+    - signature: resolve_duel_channel(owner, partner)
+      role: Resolve the shared channel where `partner` and `owner` can exchange friend battles.
+    - signature: classify_reply(content)
+      role: Classify an OwO Bot battle-friend reply.
+    - signature: async wait_challenge(owner, partner, channel_id, timeout)
+      role: Wait for OwO's challenge embed/prompt on `owner` before replying with `owo ab`.
+    - signature: async park_farm_battles(partners, wait_seconds)
+      role: Park partners' normal farm `battle` command while friend-battle duels run.
+    - signature: unpark_farm_battles(partners)
+      role: Clear `bf_reserved` once friend-battle duels complete or abort.
+    - signature: can_partner(bot, owner_id, channel_id)
+      role: True when `bot` is an active, unpaused farm account that can post in `channel_id`.
+    - signature: needs_friend_battle(bot)
+      role: True when `bot` has an unfinished 'Battle with a friend' quest of its own.
+    - signature: reserve_partners(owner, bots, channel_id, count, rng)
+      role: Reserve up to `count` partners, prioritizing peers that also need `battle_friend`.
+    - signature: release(owner, partners)
+    - signature: async send_confirmed(bot, content, channel_id, cmd_id, quest_help, timeout)
+      role: Queue `content` on `bot` and await Discord send confirmation via `sent_event`.
+    - signature: async send_on_other_loop(bot, content, channel_id, cmd_id, quest_help, timeout)
+      role: Execute `send_confirmed` on `bot.loop` if distinct from the running loop, else await directly.
+    - signature: async run_session(owner, partners, needed, channel_id, log, sleep, rng, send_partner, ...)
+      role: 'Run up to `needed` duels: park farm battles, send challenge, wait for OwO prompt, then send `owo ab`.'
+  dependencies:
+    internal:
+    - core
+    - core.defaults
+  references:
+  - label: arc42 Building Block View
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
+- id: core/boss_coordinator
+  subsystem: Core Orchestration Layer
+  scale: Medium-Large
+  baseline: Build b421
+  purpose: 'Shared-channel Guild Boss Fleet Coordinator. Coordinates accounts in the same boss channel so they never race
+    blindly: - Accounts holding an active Boss Quest engage first in a tight burst (0.3s-1.0s spacing) plus extra ticket prompts
+    when their quest still needs tickets. - Non-quest accounts yield while any active quest-holder is queued, then engage
+    ordered from highest level to lowest level (maximizing reward tiers). - Tracks stale boss cards (> 10 minutes without
+    interaction) and coordinates a single `owo boss` refresh per cooldown window.'
+  invariants:
+  - Turn priority key is `(0 if quest_need > 0 else 1, -level, str(id))` — active Boss Quest holders always attack before
+    non-quest accounts.
+  - Thread-safe `pending_turns(battle_id, now)` evaluates both `'first'` turns and `'extra'` ticket grace windows (`TURN_GRACE_SECONDS
+    = 30.0`, `EXTRA_AFTER_FIRST_SECONDS = 5.0`).
+  - '`claim_channel_refresh()` enforces a single fleet-wide refresh per `300s` window with a `30s` in-flight guard.'
+  - '`evict_message()` marks deleted/HTTP `404` (`10008`) boss cards `over=True` and caches them for `3600s`.'
+  - '`record_channel_429()` scopes backoff (`60–600s`) strictly to boss channel refreshes — never pausing `hunt` or `battle`.'
+  - Button matching excludes `no`, `cancel`, `inspect`, and `leaderboard` controls.
+  constants:
+    QUEST_STEP_SECONDS: (0.3, 1.0)
+    FIGHT_STEP_SECONDS: (1.0, 3.0)
+    EXTRA_AFTER_FIRST_SECONDS: '5.0'
+    RELEASE_LEAD_SECONDS: '4.0'
+    TURN_GRACE_SECONDS: '30.0'
+    SAFETY_SECONDS: '120.0'
+    STALE_CARD_SECONDS: '600.0'
+    REFRESH_SECONDS: '300.0'
+    CHANNEL_REFRESH_COOLDOWN_SECONDS: '300.0'
+    CHANNEL_REFRESH_INFLIGHT_TIMEOUT: '30.0'
+    CHANNEL_429_MIN_BACKOFF_SECONDS: '60.0'
+    CHANNEL_429_MAX_BACKOFF_SECONDS: '600.0'
+    EVICTED_MESSAGE_TTL_SECONDS: '3600.0'
+    CONFIRM_LABELS: ('yes', 'confirm', 'use', 'fight', 'ok', 'sure', 'continue')
+  interface:
+    classes:
+    - name: BossCoordinator
+      description: Process-wide, thread-safe coordinator for shared boss channels.
+      methods:
+      - signature: __init__(self, rng)
+      - signature: evict_message(self, message_id, plan_key, now)
+        role: Immediately evict a deleted/404 boss card message fleet-wide.
+      - signature: is_message_evicted(self, message_id, now)
+        role: Return True if `message_id` was evicted (e.g. HTTP 404 / 10008 Unknown Message).
+      - signature: record_channel_429(self, channel_id, retry_after, now)
+        role: Record a Discord 429 / slowmode penalty on `channel_id` and return backoff duration.
+      - signature: channel_backoff_remaining(self, channel_id, now)
+        role: Return remaining 429/slowmode backoff seconds for `channel_id`.
+      - signature: is_channel_backed_off(self, channel_id, now)
+      - signature: claim_channel_refresh(self, channel_id, plan_key, now, cooldown)
+        role: Fleet-wide per-channel refresh gate with in-flight guard and 429 backoff.
+      - signature: finish_channel_refresh(self, channel_id, ok, retry_after, now)
+        role: Release the per-channel in-flight guard and update 429/strike tracking.
+      - signature: boss_seen(self, shared, runs_away)
+      - signature: boss_over(self, shared)
+      - signature: plan(self, battle_id, runs_away, accounts, now)
+        role: Create or update the turn plan for `battle_id`. Returns True if newly created.
+      - signature: is_held(self, battle_id, account_id)
+        role: Return True while a non-quest account must yield to quest-holding accounts.
+      - signature: claim_refresh(self, battle_id, now)
+        role: Return True for at most one caller per channel/plan cooldown window to send `owo boss`.
+      - signature: turn_done(self, battle_id, account_id, extra)
+      - signature: mark_over(self, battle_id)
+      - signature: is_over(self, battle_id)
+      - signature: pending_turns(self, battle_id, now)
+        role: Return True while `battle_id` is live and still has unfinished planned fight turns.
+      - signature: in_turn(self, account_id, now)
+        role: Return True while `account_id` has an unfinished fight turn on a live boss.
+      - signature: delay_for(self, battle_id, account_id, extra, now)
+        role: Seconds until `account_id`'s turn, or None when held/outside fight window.
+    functions:
+    - signature: fight_order(accounts)
+      role: 'Order participant IDs: Boss Quest holders first, then highest level to lowest.'
+    - signature: confirm_button(buttons)
+      role: Return clickable yes/confirm button from OwO's extra boss ticket prompt.
+    - signature: is_card_stale(card_ts, now, stale_after)
+      role: Return True if a boss card is older than `stale_after` seconds (default 600s / 10m).
+  dependencies:
+    internal: []
+  references:
+  - label: 'ADR-0005: Shared-Channel Boss Coordinator'
+    ref: 01-overview/decisions.md#adr-0005
+  - label: Boss Coordinator State Diagram
+    ref: 02-diagrams/04-boss-coordinator-state.mmd
+  - label: arc42 Building Block View
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
+- id: core/drop_quota
+  subsystem: Core Orchestration Layer
+  scale: Medium
+  baseline: Build b421
+  purpose: Persistent OwO-day drop quota tracker (3 lootboxes & 3 weapon crates per OwO day).
+  invariants:
+  - Tracks daily `lootbox` (`050`) and `crate` (`100`) drops up to `DAILY_LIMIT = 3` each aligned to `America/Los_Angeles`
+    midnight.
+  - Deduplicates reply parsing using a bounded message-ID ring buffer (`maxlen=500`).
+  - Prunes stale prior-day entries atomically on save.
+  constants:
+    DAILY_LIMIT: '3'
+    KINDS: ('lootbox', 'crate')
+    REPLACE_TRIES: '4'
+    REPLACE_WAIT: '0.03'
+  interface:
+    classes:
+    - name: DropQuotaTracker
+      description: Tracks daily lootboxes & weapon crates per account aligned to America/Los_Angeles midnight.
+      methods:
+      - signature: __init__(self, path, clock)
+      - signature: record_drop(self, account_id, kind, n, limit, now, msg_id, seen)
+        role: Record a drop of `kind` for today's OwO day; returns new total.
+      - signature: settle(self, account_id, kind, board_count, exact, now)
+        role: Sync daily count against OwO's checklist/board progress without dropping below seen count.
+      - signature: found(self, account_id, kind, now)
+      - signature: limit(self, account_id, kind, default, now)
+      - signature: remaining(self, account_id, kind, quota_limit, now)
+      - signature: done(self, account_id, kind, quota_limit, now)
+      - signature: all_done(self, account_id, box_limit, crate_limit, now)
+      - signature: summary(self, account_id, box_limit, crate_limit, now)
+    functions:
+    - signature: normalize_kind(kind)
+    - signature: parse_drop(content)
+      role: Parse `You found a **lootbox**! [1/3]` or `**weapon crate**` replies.
+  dependencies:
+    internal:
+    - core
+    - core.rest_state
+  references:
+  - label: Runtime State Stores
+    ref: 05-schemas/data/
+  - label: arc42 Building Block View
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
+- id: core/eco_automation
+  subsystem: Core Orchestration Layer
+  scale: Medium-Large
+  baseline: Build b421
+  purpose: 'Eco Farm Automation: persisted eco<->farm phase state and switching rules.'
+  invariants:
+  - '`eco -> farm` switches when tracked lootboxes `>= threshold (100)` outside the `ANTI_FLAP_SECONDS (1800s)` window.'
+  - '`farm -> eco` switches when any enabled primary gem (`huntGem`, `empoweredGem`, `luckyGem`) hits `<= 0` AND `boxes_left
+    <= 0` outside anti-flap.'
+  - Persists state atomically with file-signature cache invalidation and background writer flush.
+  constants:
+    PHASES: ('eco', 'farm')
+    DEFAULT_LOOTBOX_THRESHOLD: '100'
+    REPLACE_TRIES: '4'
+    REPLACE_WAIT: '0.03'
+  interface:
+    classes:
+    - name: EcoState
+      description: Thread-safe atomic persistence for per-account Eco<->Farm phase & box tracking.
+      methods:
+      - signature: __init__(self, path)
+      - signature: load(self)
+      - signature: record(self, uid)
+      - signature: phase(self, uid)
+      - signature: since(self, uid)
+      - signature: reason(self, uid)
+      - signature: opened_at(self, uid)
+      - signature: tracked_boxes(self, uid)
+      - signature: set_tracked_boxes(self, uid, normal, fabled)
+      - signature: add_tracked_boxes(self, uid, normal, fabled)
+      - signature: set_phase(self, uid, phase, reason, now)
+      - signature: mark_opened(self, uid, now)
+      - signature: flush(self, timeout)
+    functions:
+    - signature: decide(phase, lootboxes, gems_left, boxes_left, since, now, threshold, anti_flap_seconds)
+      role: Return `(new_phase or None, reason)` for Eco <-> Farm switching.
+    - signature: usable_gem_counts(available_gems, gem_cfg, gem_tiers)
+      role: 'Return `{kind: total_usable_count}` across enabled tiers for primary farm gem types.'
+    - signature: async evaluate_eco_to_farm(bot, normal_boxes, now, eco_state)
+      role: Evaluate Eco -> Farm flip for an `eco_farm_auto*` account.
+    - signature: async evaluate_farm_to_eco(bot, gems_left, boxes_left, now, eco_state)
+      role: Evaluate Farm -> Eco flip for an `eco_farm_auto*` account.
+  dependencies:
+    internal:
+    - core
+    - core.defaults
+  references:
+  - label: Eco & Gem Dormancy State Diagram
+    ref: 02-diagrams/07-eco-gem-dormancy-state.mmd
+  - label: arc42 Building Block View
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
+- id: core/eco_day
+  subsystem: Core Orchestration Layer
+  scale: Medium
+  baseline: Build b421
+  purpose: 'Eco day done coordinator: hold risky farm commands until OwO reset after daily+quest+drops finish.'
+  constants:
+    REST_LOG: str
+    REST_END_LOG: str
+    REST_OK_TAG: '''eco_rest_ok'''
+  interface:
+    functions:
+    - signature: invalidate_daily_cache(daily_file)
+      role: Clear cached `stats_daily.json` contents for one path or all paths.
+    - signature: resting(bot, now)
+      role: Return True while the account is holding in Eco Day Done rest.
+    - signature: allows(cmd_data_or_id, content, options, bot)
+      role: Return True if a command is permitted while Eco Day Done rest is active.
+    - signature: holds(bot, cmd_data_or_id, content, options, now)
+      role: Return True when Eco Day Done rest suppresses this command.
+    - signature: is_daily_claimed(bot, now)
+    - signature: is_eco_day_complete(bot, now, drop_quota_obj)
+      role: Return True if an active Eco-phase account has completed daily, quests, and 3/3 drops.
+    - signature: release_owed_rest(bot, rest_state_obj)
+      role: Clear pending pre-reset ResetGuard debt once Eco day completes.
+    - signature: evaluate_eco_day(bot, now, drop_quota_obj, rest_state_obj)
+      role: Evaluate and transition Eco Day Done rest state; returns True if resting.
+  dependencies:
+    internal:
+    - core
+    - core.defaults
+  references:
+  - label: arc42 Building Block View
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
+- id: core/gem_dormancy
+  subsystem: Core Orchestration Layer
+  scale: Compact
+  baseline: Build b421
+  purpose: 'Gem dormancy: suspend risky Farm/gamble commands when primary gems & boxes run dry.'
+  invariants:
+  - Suppresses risky farm/gamble commands when primary gems and lootboxes are exhausted and `gem_dormancy_enabled = true`.
+  - Always permits allowlisted maintenance lanes (`daily`, `captcha`, `quest`, `checklist`, `cookie`, `inv`, `check_balance`,
+    `auto_vote`, `boss`, `bf_*`, `level_quotes`).
+  - Automatically clears upon gem restock or `America/Los_Angeles` midnight reset.
+  constants:
+    PRIMARY_GEM_TYPES: ('huntGem', 'empoweredGem', 'luckyGem')
+    DORMANCY_LOG: str
+    DORMANCY_WAKE_LOG: str
+  interface:
+    functions:
+    - signature: is_dormancy_enabled(cfg)
+    - signature: is_dormant(bot, now)
+      role: Return True if the bot is currently in active Gem Dormancy.
+    - signature: activate(bot, missing_kinds, now)
+      role: Enter `gem_dormant` until the next OwO reset when enabled in config.
+    - signature: restock(bot, log_msg)
+      role: Wake an account from Gem Dormancy when gems are restocked or OwO day resets.
+    - signature: allows(cmd_data_or_id, content, options, bot)
+      role: Return True if a queued/scheduled command may run during Gem Dormancy.
+    - signature: holds(bot, cmd_data_or_id, content, options, now)
+      role: Return True when Gem Dormancy suppresses this command.
+  dependencies:
+    internal:
+    - core
+    - core.defaults
+  references:
+  - label: Eco & Gem Dormancy State Diagram
+    ref: 02-diagrams/07-eco-gem-dormancy-state.mmd
+  - label: arc42 Building Block View
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
+- id: core/group_chat
+  subsystem: Core Orchestration Layer
+  scale: Medium-Large
+  baseline: Build b421
+  purpose: Multi-account conversational Group Level Chat engine with 3-day script deduplication.
+  constants:
+    MAX_CONVERSATIONS: '6'
+    ACCOUNTS_PER_CONVO: '3'
+    GAP_BETWEEN_CONVOS: (5.0, 45.0)
+    NIGHT_GAP_FACTOR: '1.5'
+    TYPE_SECONDS: (1.0, 4.0)
+    TYPE_PER_CHAR: '0.12'
+    TYPING_MAX: '8.0'
+    RECENT_DIALOGUE_DAYS: '3'
+    FOLLOWUP_CHANCE: '0.7'
+    MAX_CHAIN: '3'
+  interface:
+    classes:
+    - name: DialogueLine
+    - name: Dialogue
+    - name: ChatAction
+    - name: GroupChatPlanner
+      description: Pure planner coordinating 2-4 idle accounts in shared channels (max 6 dialogues).
+      methods:
+      - signature: __init__(self, dialogues, rng, clock, hour_of, night_factor)
+      - signature: set_idle(self, uid, idle, name, channel_id)
+        role: Update idle status; non-idle accounts yield and exit all active dialogues immediately.
+      - signature: eligible_idle_uids(self)
+      - signature: active_conversation_count(self)
+      - signature: recent_dialogue_ids(self, now)
+      - signature: next_action(self, now)
+        role: Advance state and return the next due `ChatAction`, or None if idle/waiting.
+      - signature: mark_sent(self, convo_id, now)
+      - signature: mark_failed(self, convo_id)
+    - name: GroupChatCoordinator
+      description: Fleet coordinator routing multi-account channel planners for `cogs/level_quotes.py`.
+      methods:
+      - signature: __init__(self)
+      - signature: planner_for(self, channel_id, night_factor)
+      - signature: update_bot_state(self, channel_id, uid, idle, name, night_factor)
+    functions:
+    - signature: slot_of_hour(hour)
+    - signature: local_hour(ts)
+    - signature: typing_duration_for(text, base_seconds, night, night_factor)
+      role: Scale simulated typing duration linearly with message length (~0.12s/char).
+    - signature: load_dialogues(path)
+      role: Load pre-written conversation scripts from `path` (falls back cleanly if missing).
+  dependencies:
+    internal:
+    - core
+  references:
+  - label: arc42 Building Block View
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
+- id: core/hunt_counter
+  subsystem: Core Orchestration Layer
+  scale: Medium
+  baseline: Build b421
+  purpose: Persistent OwO-day hunt/battle counter, 5-tier slowdown, and Risk-Zone long rest.
+  constants:
+    FLUSH_EVERY_SECONDS: '10.0'
+    KEEP_DAYS: '3'
+    SLOW_ZONE_HUNTS: '200'
+    SLOW_ZONE_FACTOR: '1.5'
+    RISK_ZONE_HUNTS: '250'
+    REPLACE_TRIES: '4'
+    REPLACE_WAIT: '0.03'
+  interface:
+    classes:
+    - name: HuntCounter
+      description: Tracks hourly hunt/battle totals per OwO day and persists Risk-Zone rests.
+      methods:
+      - signature: __init__(self, path, clock, rng)
+      - signature: flush(self)
+      - signature: record_hunt(self, account_id, ts)
+      - signature: record_battle(self, account_id, ts)
+      - signature: hunts_today(self, account_id, now)
+      - signature: battles_today(self, account_id, now)
+      - signature: slowdown_factor(self, account_id, now)
+      - signature: in_risk_zone(self, account_id, now)
+      - signature: start_rest(self, account_id, seconds, now)
+      - signature: rest_until(self, account_id, now)
+      - signature: is_resting(self, account_id, now)
+      - signature: end_rest(self, account_id)
+    functions:
+    - signature: owo_day_start(ts)
+      role: Epoch seconds of the most recent OwO reset (00:00 America/Los_Angeles) at or before `ts`.
+    - signature: next_owo_reset(ts)
+      role: Epoch seconds of the next OwO reset (00:00 America/Los_Angeles) strictly after `ts`.
+    - signature: mark_counted_message(bot, kind, msg_id)
+      role: Return True if `(kind, msg_id)` has not yet been counted on `bot`.
+  dependencies:
+    internal: []
+    external_roles:
+    - pytz
+  references:
+  - label: arc42 Building Block View
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
+- id: core/money_flow
+  subsystem: Core Orchestration Layer
+  scale: Medium-Large
+  baseline: Build b421
+  purpose: Scheduled warehouse Cowoncy transfers with OwO-day limits & SQLite ledger.
+  invariants:
+  - Computes randomized transfer slots inside the Pacific day window (`start + after_m` to `end - before_m`).
+  - Enforces level `1..99` daily `(send_limit, receive_limit)` table while preserving configured `reserve`.
+  - Enforces idempotent `UNIQUE(owo_day, sender_uid)` rows inside `money_transfers` and suspends receivers when `fail_streak
+    >= DEAD_AFTER_FAILURES (2)`.
+  constants:
+    DEAD_AFTER_FAILURES: '2'
+    CARD_TIMEOUT_SECONDS: '90.0'
+  interface:
+    classes:
+    - name: MoneyFlowCoordinator
+      description: Fleet warehouse Cowoncy transfer coordinator with SQLite ledger & circuit breaker.
+      methods:
+      - signature: __init__(self, db_path, clock, rng)
+      - signature: is_enabled(self, bot)
+      - signature: can_send_now(self, bot, now)
+        role: Respect every pause, captcha, standby, dormancy, or risk-rest state (never force_send).
+      - signature: scheduled_slot(self, uid, day_iso, cfg, now)
+      - signature: async maybe_schedule_transfer(self, bot, ignore_slot, now)
+        role: Evaluate eligibility and enqueue today's single surplus transfer to the warehouse.
+      - signature: mark_dispatched(self, bot, sent_ok, reason)
+        role: Record actual queue dispatch outcome so local skips never penalize warehouse health.
+      - signature: async handle_owo_message(self, bot, message, text, is_for_me)
+        role: Process OwO give confirmation prompts and confirmed transfer messages.
+      - signature: check_timeout(self, bot, now)
+        role: Detect missing card / receiver failure timeouts and trip circuit breaker at 2 failures.
+    functions:
+    - signature: send_limit(level)
+    - signature: receive_limit(level)
+    - signature: day_window(day_iso, window_after_minutes, window_before_minutes)
+      role: Return `(start_ts, end_ts)` UTC window inside the given OwO Pacific day.
+    - signature: plan_slot(rng, day_iso, window_after_minutes, window_before_minutes, now)
+      role: Return a natural randomized timestamp inside today's give window, or None if past.
+    - signature: plan_amount(balance, reserve, send_cap, receiver_room, max_give, min_give)
+      role: Compute safe daily transfer amount preserving `reserve` and OwO caps.
+    - signature: parse_give_card(text)
+      role: Parse OwO's give confirm prompt -> `(giver_uid, receiver_uid, amount)` or None.
+    - signature: parse_give_success(text)
+      role: Strictly parse OwO's actual transfer confirmation phrase (`sent **N cowoncy** to`).
+    - signature: find_confirm_button(buttons)
+      role: Return clickable green/Confirm button for an `owo give` prompt (never Cancel).
+  dependencies:
+    internal:
+    - core
+    - core.defaults
+    - utils
+  references:
+  - label: Money Flow Sequence Diagram
+    ref: 02-diagrams/09-money-flow-sequence.mmd
+  - label: SQLite WAL Data Model (DBML)
+    ref: 05-schemas/data/zelda_history.dbml
+  - label: arc42 Building Block View
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
+- id: core/quest_coordinator
+  subsystem: Core Orchestration Layer
+  scale: Medium-Large
+  baseline: Build b421
+  purpose: Fleet-wide multi-account QuestHandler coordinator with cross-loop locking and guild checks.
+  invariants:
+  - Resolves shared help channels strictly within the requester's and helper's common Discord guild.
+  - Normalizes aliases `pray_by -> pray`, `curse_by -> curse`, `cookie_by -> cookie`.
+  - Prioritizes `cookie` recipients by highest known OwO level.
+  - Applies `HELP_FRESH_S = 600.0` freshness and `CLAIM_TTL_S = 120.0` reservation windows under cross-loop thread locking.
+  constants:
+    HELP_FRESH_S: '600.0'
+    CLAIM_TTL_S: '120.0'
+  interface:
+    classes:
+    - name: QuestHandler
+      description: Global fleet coordinator synchronizing cross-account helpable quests.
+      methods:
+      - signature: __init__(self)
+      - signature: async register_helpable_quest(self, quest_detail, user_id, channel_id, guild_id)
+      - signature: prune_stale(self, max_age_seconds, max_entries, now)
+        role: Evict completed/stale quests to prevent multi-day unbounded memory growth.
+      - signature: async claim_quest(self, owner_user_id, quest_id, helper_user_id)
+      - signature: async release_claim(self, owner_user_id, quest_id, helper_user_id)
+      - signature: async claim_cookie_slot(self, helper_user_id, allowed_user_ids)
+        role: Reserve one cookie help slot for `helper_user_id`, prioritized by owner's OwO level descending.
+      - signature: release_cookie_slot_sync(self, owner_user_id, helper_user_id)
+        role: Synchronously roll back a reserved cookie slot inside `self.lock`.
+      - signature: async release_cookie_slot(self, owner_user_id, helper_user_id)
+        role: Roll back a previously reserved cookie slot when sending fails or OwO rejects it.
+      - signature: async reserve_help_dispatch(self, owner_user_id, quest_id, helper_user_id, ttl, now)
+        role: Reserve an in-flight help dispatch slot if open capacity remains (prevents 50-100 bot pile-on).
+      - signature: async update_progress(self, helper_user_id, owner_user_id, quest_id, amount)
+      - signature: async sync_progress(self, user_id, quest_id, current, complete)
+      - signature: async remove_quest(self, owner_user_id, quest_id)
+      - signature: get_available_quests(self, exclude_user_id, guild_id)
+      - signature: snapshot(self)
+      - signature: async find_mutual_action_partner(self, sender_bot, claim)
+        role: Pair an `action_send` account with a same-guild sibling needing `action_receive`.
+    functions:
+    - signature: normalize_help_quest_id(quest_id)
+    - signature: channel_guild_id(bot, channel_id)
+    - signature: bot_quest_help_channel(bot)
+    - signature: resolve_help_channel(helper_bot, owner_bot_or_id, owner_channel_id, guild_id)
+      role: Resolve an accessible shared channel for cross-account help without crossing guilds.
+  dependencies:
+    internal:
+    - core.state
+    - utils.quest_ocr.quest_types
+  references:
+  - label: Quest / OCR & Reroll Flow
+    ref: 02-diagrams/03-quest-ocr-and-reroll-flow.mmd
+  - label: arc42 Building Block View
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
+- id: core/quest_done
+  subsystem: Core Orchestration Layer
+  scale: Medium
+  baseline: Build b421
+  purpose: Persistent per-account completion timestamps for OwO Daily, Weekly, and Quests tabs.
+  constants:
+    TABS: ('daily', 'weekly', 'quests')
+    CARD_RESET_SLACK_S: '3600'
+  interface:
+    classes:
+    - name: DoneStore
+      description: Thread-safe JSON persistence tracking completed OwO quest/checklist tabs per account.
+      methods:
+      - signature: __init__(self, path, clock)
+      - signature: until(self, uid, tab)
+      - signature: mark(self, uid, tab, until)
+      - signature: marked_at(self, uid, tab)
+      - signature: clear(self, uid, tab)
+      - signature: rest_until(self, uid)
+      - signature: set_next_sweep(self, uid, ts)
+      - signature: next_sweep(self, uid)
+      - signature: snapshot(self)
+    functions:
+    - signature: next_owo_reset(now)
+      role: Next `00:00 America/Los_Angeles` strictly after `now` (epoch seconds).
+    - signature: last_owo_reset(now)
+      role: Latest `00:00 America/Los_Angeles` at or before `now` (epoch seconds).
+    - signature: next_weekly_reset(now)
+      role: Next Monday `00:00 America/Los_Angeles` strictly after `now` (epoch seconds).
+    - signature: row_complete(row)
+      role: Return True if a board row is complete or `current >= total`.
+    - signature: page_done_until(page, now)
+      role: Return epoch timestamp a swept tab stays done until, or `None` if rows remain open.
+  dependencies:
+    internal:
+    - core
+  references:
+  - label: arc42 Building Block View
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
+- id: core/quest_reroll
+  subsystem: Core Orchestration Layer
+  scale: Large (Core Subsystem)
+  baseline: Build b421
+  purpose: Safe Quest Auto-Reroll with row-shift protection and post-reroll board verification.
+  invariants:
+  - '6-layer safety guard: (1) block blind `0/0` rerolls, (2) block locked quests, (3) enforce `progress < reroll_max_progress_pct
+    (20%)`, (4) protect rewards `>= reroll_protect_reward_cowoncy (1000)`, (5) block when unclaimed finished quests exist
+    (prevents row-shift index errors), (6) verify clickable Component V2 `Reroll` button and exhausted limits.'
+  - Tracks stalled quests (`STUCK_HOURS = 6.0`) and blocked quests (`BLOCKED_REROLL_HOURS = 3.0`) inside `ProgressTracker`.
+  - Schedules `POST_REROLL_RESWEEP_DELAY = 6.0s` after any executed reroll to verify the fresh board state.
+  - All daily reroll traces align to `America/Los_Angeles` inside `data/quest_rerolls.json`.
+  constants:
+    STUCK_HOURS: '6.0'
+    BLOCKED_REROLL_HOURS: '3.0'
+    BOARD_STALE_SECONDS: '7200.0'
+    POST_REROLL_RESWEEP_DELAY: '6.0'
+  interface:
+    classes:
+    - name: ProgressTracker
+      description: Track per-quest progress timestamps to detect stalled or >3h blocked quests.
+      methods:
+      - signature: __init__(self)
+      - signature: update(self, rows, now)
+      - signature: stuck_for(self, row, now)
+    functions:
+    - signature: row_key(row)
+      role: Normalize a quest row to a comparable `(description, total)` key.
+    - signature: pick_reroll(rows, tracker, now, stuck_hours, blocked_hours, blocked, claimed_recent)
+      role: 'Return the 1-based slot to reroll on the Quests board, or None.  Safety rule: never reroll when `claimed_recent`
+        is True or any row is completed, because claiming completed quests shifts remaining row indices.  Priority: 1. Unsupported
+        / unhandled quest (`handled == False`) 2. Blocked quest (explici'
+    - signature: verify(before, target_pos, after)
+      role: 'Verify the post-reroll quest board.  Returns: `"ok"` if target quest left the board, `"wrong"` if target remained
+        AND another row disappeared (row mismatch!), `"unclear"` otherwise.'
+    - signature: used_today(user_id, day, path)
+    - signature: note_used(user_id, day, path)
+    - signature: disable_session(user_id, reason)
+      role: Disable auto-reroll for this account in the current process session.
+    - signature: is_session_disabled(user_id)
+    - signature: session_disable_reason(user_id)
+    - signature: reset_session(user_id)
+    - signature: disable(user_id, reason, path)
+      role: Disable auto-reroll both for the session and in optional persisted store.
+    - signature: is_disabled(user_id, path)
+    - signature: current_owo_day(now)
+      role: Return the current OwO Bot reset day (`YYYY-MM-DD` in `America/Los_Angeles`).
+    - signature: get_board_lock(bot)
+      role: Return the shared per-account `asyncio.Lock` serializing quest board mutations.
+    - signature: get_locked_slots(bot, owo_day)
+      role: Return 1-based quest slot numbers marked locked for `owo_day`.
+    - signature: mark_slot_locked(bot, slot, owo_day)
+      role: Mark `slot` as locked for `owo_day` and sync `bot.stats` quest rows.
+    - signature: evaluate_quest_solvability(row, bot, fleet_bots, now)
+      role: Classify quest solvability, live availability, reason, and high-level category.
+    - signature: pick_smart_reroll_decision(rows, bot, fleet_bots, tracker, now, config, owo_day, reroll_available, ...)
+      role: Select the safest quest slot to auto-reroll under all 6 safety guardrails.
+    - signature: pick_smart_reroll(rows)
+      role: Convenience wrapper returning just the 1-based slot selected by :func:`pick_smart_reroll_decision`.
+    - signature: get_reroll_status(bot, owo_day)
+      role: Return structured per-account Quest reroll availability and safety status.
+    - signature: handle_reroll_reply_text(bot, text, message_id, owo_day)
+      role: Process OwO Bot replies to `owo quest rr <slot>` (locked / exhausted).
+    - signature: async request_slot_reroll(bot, slot, force, resweep_delay)
+      role: Validate, enqueue `owo quest rr <slot>`, persist usage, and schedule a +6s re-sweep.
+  dependencies:
+    internal:
+    - core
+    - core.defaults
+  references:
+  - label: 'ADR-0002: Hybrid Quest & OCR Pipeline'
+    ref: 01-overview/decisions.md#adr-0002
+  - label: Quest / OCR & Reroll Flow
+    ref: 02-diagrams/03-quest-ocr-and-reroll-flow.mmd
+  - label: arc42 Building Block View
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
+- id: core/vote_timing
+  subsystem: Core Orchestration Layer
+  scale: Compact
+  baseline: Build b421
+  purpose: OwO reset-aligned Top.gg AutoVote scheduling (00:00 US/Pacific and 12h midday).
+  constants:
+    AFTER_JITTER: (20.0, 120.0)
+  interface:
+    functions:
+    - signature: current_reset(ts)
+      role: Epoch seconds of 00:00 US/Pacific for the OwO day holding `ts`.
+    - signature: voted_today(last_vote_at, ts)
+      role: Return True if `last_vote_at` occurred after the current OwO day's reset.
+    - signature: reset_slot(user_id, ts)
+    - signature: hold_target(ts, rng, last_vote_at, check_today)
+      role: Target reset/midday window if a second vote is close to an anchor; never holds missing today's vote.
+    - signature: aligned_vote_time(earliest, rng)
+      role: Return reset/midday aligned vote epoch >= `earliest`.
+    - signature: next_vote_after_success(now, cooldown_hours, rng)
+      role: Compute next vote time after a successful vote within strict [12h, 24h] limits.
+  dependencies:
+    internal: []
+    external_roles:
+    - pytz
+    - zlib
+  references:
+  - label: arc42 Building Block View
+    ref: 01-overview/architecture-arc42.md#05-building-block-view

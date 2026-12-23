@@ -1,6 +1,7 @@
-subsystem: entrypoints
+domain: bootstrap
 baseline: Build b421
 mode: PURE-ARCHITECTURE
+summary: Process entrypoints, wave startup, standby boot, CLI setup & platform launchers.
 module_count: 6
 modules:
 - id: platform_launchers
@@ -52,7 +53,7 @@ modules:
     - webbrowser
   references:
   - label: arc42 Building Block View
-    ref: architecture/arc42.md#05-building-block-view
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
 - id: zelda
   subsystem: Bootstrap & Entrypoints
   scale: Medium
@@ -79,7 +80,7 @@ modules:
     - rich
   references:
   - label: arc42 Building Block View
-    ref: architecture/arc42.md#05-building-block-view
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
 - id: zelda_setup
   subsystem: Bootstrap & Entrypoints
   scale: Medium-Large
@@ -105,7 +106,7 @@ modules:
     - argparse
   references:
   - label: arc42 Building Block View
-    ref: architecture/arc42.md#05-building-block-view
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
 - id: zelda_users
   subsystem: Bootstrap & Entrypoints
   scale: Compact
@@ -131,7 +132,7 @@ modules:
     - getpass
   references:
   - label: arc42 Building Block View
-    ref: architecture/arc42.md#05-building-block-view
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
 - id: zelda_web
   subsystem: Bootstrap & Entrypoints
   scale: Medium
@@ -155,4 +156,4 @@ modules:
     - webbrowser
   references:
   - label: arc42 Building Block View
-    ref: architecture/arc42.md#05-building-block-view
+    ref: 01-overview/architecture-arc42.md#05-building-block-view

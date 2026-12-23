@@ -1,0 +1,354 @@
+domain: integrations/discord-and-topgg
+baseline: Build b421
+mode: PURE-ARCHITECTURE
+summary: Component V2 parser/interactions, Top.gg HTTP & browser voters, Sky-Blue webhooks & humanization.
+module_count: 7
+modules:
+- id: modules/identity
+  subsystem: External Integration Modules
+  scale: Medium
+  baseline: Build b421
+  purpose: Internal external integration modules component for Zelda System.
+  interface:
+    classes:
+    - name: IdentityManager
+      methods:
+      - signature: __init__(self, bot)
+      - signature: clean_text(self, text)
+      - signature: is_message_for_me(self, message, role, keyword)
+  dependencies:
+    internal: []
+    external_roles:
+    - unicodedata
+  references:
+  - label: arc42 Building Block View
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
+- id: modules/topgg_browser_voter
+  subsystem: External Integration Modules
+  scale: Medium-Large
+  baseline: Build b421
+  purpose: 'Stealth headless Chromium AutoVote driver for Top.gg (Patchright/Playwright). Security & proxy isolation invariants:
+    - Browser navigation to Top.gg routes ONLY through `proxy`: the route AutoVote picked for this vote from `config/proxies.txt`
+    (or the main IP when that list is empty). - Discord OAuth2 authorization (carrying the raw Discord token) NEVER runs through
+    the Top.gg browser context or `auto_vote.proxy`. It runs via an isolated HTTP session routed strictly through `discord_proxy`
+    (or direct if the account has no Discord proxy configured).'
+  constants:
+    DEFAULT_VOTE_TIMEOUT: '90.0'
+  interface:
+    classes:
+    - name: BrowserBinaryMissingError
+      description: Raised when Playwright/Patchright or Chromium executable is unavailable.
+    - name: TopGGBrowserVoter
+      description: Headless stealth Chromium voter implementing the same client contract as TopGGClient.
+      methods:
+      - signature: __init__(self, discord_token, proxy, bot_config, timeout, discord_proxy, playwright_factory)
+      - signature: get_session_token(self)
+      - signature: export_cookies(self)
+      - signature: get_session_expires_at(self)
+      - signature: async open(self)
+      - signature: async close(self)
+        role: Cancel pending response listeners and close browser/Playwright handles.
+      - signature: async vote(self, cached_cookies, max_captcha_retries)
+        role: Execute headless Top.gg vote under a strict outer timeout.
+    functions:
+    - signature: normalize_socks5h(proxy_url)
+      role: Upgrade `socks5://` to `socks5h://` for remote DNS resolution where supported.
+    - signature: normalize_playwright_proxy(proxy_url)
+      role: Parse `proxy_url` into a Playwright/Chromium proxy config dict without exposing secrets in logs.
+    - signature: browser_binary_status()
+      role: Check whether Patchright/Playwright and its Chromium executable are installed.
+    - signature: parse_cooldown_remaining_ms(text)
+      role: Extract remaining Top.gg vote cooldown in milliseconds from page text.
+  dependencies:
+    internal:
+    - modules.topgg_client
+  references:
+  - label: arc42 Building Block View
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
+- id: modules/topgg_client
+  subsystem: External Integration Modules
+  scale: Large (Core Subsystem)
+  baseline: Build b421
+  purpose: 'Headless Top.gg AutoVote client using split Discord/Top.gg curl_cffi sessions. Security invariants: - Raw Discord
+    tokens are sent ONLY to `discord.com` via `discord_session`, routed strictly through the account''s own Discord proxy
+    (or direct if the account has no Discord proxy configured) — never through `auto_vote.proxy` or rotated voting proxies.
+    - `Bearer <jwt>` is sent ONLY to Top.gg GraphQL endpoints using `__Secure-authjs.session-token`. - Raw tokens, session
+    cookies, and proxy credentials are never logged.'
+  constants:
+    BOT_DISCORD_ID: '''408785106942164992'''
+    TOPGG_ENTITY_ID: '''4283331369380249600'''
+    TOPGG_CLIENT_ID: '''422087909634736160'''
+    TOPGG_REDIRECT: <str>
+    TOPGG_LOGIN_REFERER: str
+    GET_CURRENT_USER_QUERY: str
+    VOTE_STATUS_QUERY: str
+    VOTE_ENTITY_MUTATION: str
+  interface:
+    classes:
+    - name: CloudflareChallenge
+      description: 'Raised when Top.gg returns HTTP 403 with `cf-mitigated: challenge`.'
+    - name: TopGGRateLimitError
+      description: Raised when Top.gg responds with HTTP 429 rate limiting.
+      methods:
+      - signature: __init__(self, message, retry_after, context)
+    - name: TopGGVoteResult
+      description: Structured result of a Top.gg vote attempt.
+    - name: TopGGClient
+      description: Split-session async Top.gg client for a single Discord account.
+      methods:
+      - signature: __init__(self, discord_token, proxy, bot_config, timeout, session_factory, discord_proxy)
+      - signature: get_session_expires_at(self)
+        role: Return parsed session expiry Unix timestamp (or 30-day fallback only for validated sessions).
+      - signature: async open(self)
+        role: Open a single (optionally proxied) curl_cffi AsyncSession.
+      - signature: async close(self)
+        role: Safely close Top.gg and Discord sessions.
+      - signature: session(self)
+        role: Top.gg session (uses the Top.gg/AutoVote proxy when configured).
+      - signature: login_session(self)
+        role: Alias to the Top.gg session so CF cookies and IP match on top.gg.
+      - signature: discord_session(self)
+        role: Dedicated session for discord.com using only the account's own Discord proxy (or direct).
+      - signature: get_session_token(self)
+      - signature: build_auth_header(self)
+      - signature: export_cookies(self)
+        role: Export top.gg cookies from `login_session` as a dict.
+      - signature: load_cookies(self, cookies)
+        role: Load saved top.gg cookies into `login_session`.
+      - signature: async warmup(self)
+      - signature: async fetch_csrf_token(self)
+      - signature: async trigger_signin(self, csrf_token)
+      - signature: async discord_authorize(self, authorize_url)
+      - signature: async exchange_callback(self, callback_url)
+      - signature: async run_oauth_flow(self)
+      - signature: async validate_session(self)
+      - signature: async validate_session_graphql(self)
+        role: Validate cached Top.gg session via GraphQL GetCurrentUser.
+      - signature: async check_vote_status(self, auth_header)
+    functions:
+    - signature: parse_time_until_next_vote(raw_val, now)
+      role: Parse Top.gg `timeUntilNextVote` (numeric ms, epoch ms, or ISO-8601 UTC timestamp).  Returns `(remaining_ms, next_vote_epoch_seconds)`
+        or `(0, 0.0)` if invalid/past.
+    - signature: encode_vote_data(trace_id, captcha_token)
+      role: 'Encode `{"traceId": ..., "captcha"?: ...}` as base64 JSON for VoteEntity.'
+    - signature: extract_turnstile_providers(bot_config)
+      role: Extract ordered Turnstile providers from Zelda's `settings.json` structure.  Reads explicit keys under `auto_vote`
+        (`turnstile_service`, `yescaptcha_api_key`, `captchaly_api_key`, `capsolver_api_key`, `turnstile_retries`) and falls
+        back to `security.captcha_solver` when `auto_vote` keys are left bla
+    - signature: async solve_turnstile_async(bot_config, proxy)
+      role: Solve Cloudflare Turnstile using configured Zelda providers in priority order.
+  dependencies:
+    internal:
+    - modules.file_logger
+    - utils.proxy_manager
+    external_roles:
+    - uuid
+  references:
+  - label: arc42 Building Block View
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
+- id: modules/webhook_manager
+  subsystem: External Integration Modules
+  scale: Large (Core Subsystem)
+  baseline: Build b421
+  purpose: 'Shared rate-limited Discord webhook transport for Zelda System. Architecture: - GlobalRateLimiter: thread-safe
+    token bucket shared across all accounts & loops - WebhookSender: dedicated background asyncio worker + thread-safe Queue,
+    HTTPS URL validation, single reused ClientSession, Discord 429 Retry-After handling, exponential 5xx backoff, multipart
+    binary uploads, and clean flush - all_ready_event: optional startup readiness gate preventing startup bursts - Template
+    rendering & post-render sanitization guaranteeing zero raw {tokens} - WebhookManager: per-bot async facade wired into
+    WebhookSender + GlobalRateLimiter'
+  invariants:
+  - Emits 1 mandatory coalesced `system_startup` summary plus 7 optional event groups (`rare_pet`, `captcha`, `captcha_solved`,
+    `daily`, `boss`, `rare_boxes`, `vote`).
+  - Routes through `GlobalRateLimiter` (`3.0 req/s`), enforces `PRIORITY_CRITICAL (0) < HIGH (1) < LOW (2)`, handles `429
+    Retry-After` and exponential `5xx` backoff.
+  - Post-render sanitizer guarantees zero raw `{placeholder}` leaks and redacts secrets.
+  constants:
+    WEBHOOK_USERNAME: '''Zelda System'''
+    WEBHOOK_SKY_COLOR: '959977'
+    ZELDA_BUILD: '''b411'''
+    WEBHOOK_EVENT_IDS: ('rare_pet', 'captcha', 'captcha_solved', 'daily', 'boss', 'rare_boxes', 'vote')
+    RARE_PET_RANKS: ('S', 'L', 'F', 'H', 'd', 'B')
+    PRIORITY_CRITICAL: '0'
+    PRIORITY_HIGH: '1'
+    PRIORITY_LOW: '2'
+    POLL_SECONDS: '0.05'
+  interface:
+    classes:
+    - name: WebhookPriority
+      description: Canonical webhook enqueue priority levels.
+    - name: GlobalRateLimiter
+      description: Limit callers across threads and event loops with a shared one-token bucket.
+      methods:
+      - signature: __init__(self, rate_per_second)
+      - signature: set_rate(self, rate_per_second)
+        role: Set the shared refill rate while preserving current bucket state.
+      - signature: rate_per_second(self)
+      - signature: try_acquire(self)
+        role: Take a token immediately, returning False when the bucket is empty.
+      - signature: async acquire(self)
+        role: Wait asynchronously until a shared token is available.
+    - name: SafeFormatDict
+      description: Dict for `str.format_map` that substitutes missing keys with `'N/A'`.
+    - name: WebhookSender
+      description: Thread-safe shared Discord webhook sender with rate limiting & 429 retry.
+      methods:
+      - signature: __init__(self, webhook_url, limiter, max_retries, start_worker)
+      - signature: start_loop(self)
+      - signature: stop(self, timeout)
+        role: Flush queued webhook events up to `timeout` seconds and stop worker thread.
+      - signature: send(self, data, webhook_url, image_bytes, filename, priority, event_id)
+        role: Thread-safely enqueue a sanitized webhook payload for background delivery.
+      - signature: async post_direct(self, url, payload, image_bytes, filename, session)
+        role: POST a single sanitized webhook payload with Discord 429 & 5xx retry handling.
+      - signature: async custom_send(self, data, webhook_url, image_bytes, filename)
+        role: Deliver to an override webhook URL respecting GlobalRateLimiter and 429.
+      - signature: async worker(self)
+    - name: WebhookManager
+      description: Per-bot async webhook manager delegating to the shared `WebhookSender`.
+      methods:
+      - signature: __init__(self, bot, sender, min_interval_sec, max_retries)
+      - signature: async enqueue(self, payload, url, priority, image_bytes, filename, event_id)
+        role: Sanitize and enqueue payload into the shared rate-limited `WebhookSender`.
+      - signature: async emit(self, event_id, webhook_url, priority)
+        role: Emit a Zelda System webhook event (supports `captcha_verified` alias -> `captcha_solved`).
+      - signature: async send_captcha_verified(self, method, captcha_kind, captcha_type, solved_result, solve_duration, webhook_url)
+        role: Enqueue a HIGH/CRITICAL priority `captcha_solved` notification with Zelda System branding.
+      - signature: async flush(self, timeout)
+      - signature: async close(self, timeout)
+    functions:
+    - signature: begin_fleet_startup()
+      role: Hold webhook delivery briefly while fleet wave startup completes.
+    - signature: mark_fleet_ready()
+      role: Release deferred startup webhooks once fleet startup is complete.
+    - signature: async await_all_ready(timeout)
+      role: Wait asynchronously until `all_ready_event` is set or timeout elapses.
+    - signature: is_valid_webhook_url(url)
+      role: Return True if `url` is a syntactically valid HTTPS Discord webhook URL.
+    - signature: render_template_text(text, context, is_url)
+      role: Expand `{placeholder}` tokens safely without ever leaking raw `{...}` syntax.
+    - signature: sanitize_webhook_payload(payload)
+      role: Recursively eliminate any unexpanded `{token}` placeholders in a Discord payload.
+    - signature: normalize_pet_rank_code(code)
+      role: Normalize a rare pet rank label or code into canonical ('S','L','F','H','d','B') or ''.
+    - signature: normalize_pet_ranks(ranks)
+      role: Normalize a configured `pet_ranks` list preserving canonical order/uniqueness.
+    - signature: resolve_webhook_url_for_event(cfg, event_id)
+      role: 'Resolve webhook target URL supporting single-URL and security/activity split configs.  For security/captcha events:
+        `webhook.security_url` -> `webhook.activity_url` -> `webhook.url` (plus legacy fallbacks). Single-webhook configs
+        using only `webhook.url` resolve cleanly.'
+    - signature: resolve_webhook_config(cfg)
+      role: Return normalized `webhook` configuration from canonical or legacy config dicts.
+    - signature: parse_embed_color(color_val, default)
+      role: Convert hex string (`#0EA5E9` / `0x0EA5E9`) or int into Discord color int.
+    - signature: build_template_payload(template, context, username, avatar_url, ping_user_ids, image_bytes, include_timestamp)
+      role: Render a Discord webhook JSON payload from a template dict and normalized context.
+    - signature: get_shared_webhook_sender(default_url)
+      role: Return the shared process-wide `WebhookSender` instance.
+    - signature: shutdown_shared_webhook_senders(timeout)
+      role: Flush and stop the shared process-wide `WebhookSender` cleanly.
+    - signature: async emit_system_startup_webhook(bots, global_cfg, template_path)
+      role: Emit one consolidated `system_startup` webhook after account startup waves complete.
+    - signature: resolve_webhook_templates_path(base_dir)
+      role: 'Resolve `webhook_templates.json` path with silent `config/` override support.  Precedence: 1. Manual user override
+        in `<config_dir>/webhook_templates.json` 2. Default engine asset in `<data_dir>/webhook_templates.json` 3. Repository
+        fallback `<BASE_DIR>/data/webhook_templates.json` (when DATA_DIR is'
+  dependencies:
+    internal: []
+    external_roles:
+    - aiohttp
+  references:
+  - label: AsyncAPI Event Contracts
+    ref: 04-contracts/events/zelda-events-asyncapi.yaml
+  - label: arc42 Building Block View
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
+- id: modules/zelda_human
+  subsystem: External Integration Modules
+  scale: Medium-Large
+  baseline: Build b421
+  purpose: Internal external integration modules component for Zelda System.
+  constants:
+    MAX_TYPING_COMMAND_SECONDS: '4.5'
+    MAX_TYPING_QUOTE_SECONDS: '8.0'
+  interface:
+    classes:
+    - name: ZeldaHuman
+      methods:
+      - signature: async check_and_run_human_break(bot)
+        role: Run scheduled human break independently of typing_enabled/skip_typing.  Returns True if a break was executed
+          during this call.
+      - signature: async zelda_send(bot, channel, content)
+      - signature: zelda_calculate_typing_speed(text, wpm)
+    functions:
+    - signature: normalize_time(val)
+      role: Normalize configured delay values in seconds (never divide >= 2s by 1000).
+    - signature: normalize_mistake(val)
+    - signature: validate_pair(min_val, max_val)
+  dependencies:
+    internal:
+    - core.defaults
+    - utils.misspell
+  references:
+  - label: arc42 Building Block View
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
+- id: component_v2_zelda/interactions
+  subsystem: Component V2 Adapter
+  scale: Medium
+  baseline: Build b421
+  purpose: Internal component v2 adapter component for Zelda System.
+  interface:
+    classes:
+    - name: InteractionManager
+      methods:
+      - signature: __init__(self, bot)
+      - signature: async click_button(self, custom_id, message, guild_id, return_detail)
+      - signature: async click_button_raw(self, custom_id, message_id, channel_id, author_id, guild_id, flags, return_detail,
+          ...)
+    functions:
+    - signature: generate_nonce()
+      role: Return a Discord-compatible snowflake nonce string for interaction requests.
+    - signature: setup_interactions(bot)
+  dependencies:
+    internal: []
+    external_roles:
+    - aiohttp
+    - uuid
+  references:
+  - label: arc42 Building Block View
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
+- id: component_v2_zelda/parser
+  subsystem: Component V2 Adapter
+  scale: Medium
+  baseline: Build b421
+  purpose: Internal component v2 adapter component for Zelda System.
+  interface:
+    classes:
+    - name: V2Component
+      methods:
+      - signature: __init__(self, data)
+    functions:
+    - signature: cache_raw_components(message_id, components, owner)
+      role: Cache raw Discord Gateway Components V2 payloads in a strictly bounded LRU dict.
+    - signature: get_raw_components(message, owner)
+      role: Retrieve raw Components V2 data from message attributes or bounded Gateway caches.
+    - signature: walker(components_data)
+      role: Recursively walk all Components V2 node types and return flat list.
+    - signature: parse_v2_message(msg_data)
+      role: Parse a raw message dict and return flat list of V2Component.
+    - signature: get_flattened_text(components)
+      role: Return all readable text from text_display and section nodes, plus button labels.
+    - signature: get_buttons(components, include_disabled)
+      role: Return list of button V2Components. By default only enabled buttons.
+    - signature: get_button_by_custom_id(components, custom_id, include_disabled)
+      role: Find a specific button by custom_id. Returns None if not found or disabled.
+    - signature: find_boss_fight_button(components, include_disabled)
+      role: Strictly select the OwO Guild Boss Fight! button, never inspect/leaderboard/cancel.
+    - signature: find_boss_confirm_button(components)
+      role: Strictly select the clickable confirmation button on OwO's extra-ticket prompt.
+    - signature: has_v2_components(raw_components)
+      role: Return True if raw gateway components contain Components V2 node types (>= 9).
+    - signature: get_boss_battle_id(components)
+  dependencies:
+    internal: []
+  references:
+  - label: arc42 Building Block View
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
