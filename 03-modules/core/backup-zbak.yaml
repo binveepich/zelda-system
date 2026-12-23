@@ -1,0 +1,80 @@
+domain: core/backup-zbak
+baseline: Build b421
+mode: PURE-ARCHITECTURE
+summary: Authenticated encrypted ZBAK1 archive format (PBKDF2-HMAC-SHA256 + AES-256-GCM) & snapshot builder.
+module_count: 2
+modules:
+- id: core/backup/crypto
+  subsystem: Encrypted Backup Engine
+  scale: Compact
+  baseline: Build b421
+  purpose: 'Password-derived AES-256-GCM backup archive encryption (.zbak). Header format: MAGIC ("ZBAK1", 5 bytes) | SALT
+    (16 bytes) | NONCE (12 bytes) Authenticated via GCM associated_data=header; 16-byte authentication tag appended automatically
+    by `AESGCM.encrypt`.'
+  invariants:
+  - 'Envelope layout (`33B` header): `MAGIC (''ZBAK1'', 5B) | SALT (16B CSPRNG) | NONCE (12B CSPRNG)`.'
+  - 'Key derivation: `PBKDF2-HMAC-SHA256`, `200,000` iterations, `32`-byte AES key.'
+  - Header bytes are authenticated as `AES-256-GCM` `associated_data`; tamper or wrong password raises `DecryptError` without
+    writing partial plaintext.
+  constants:
+    MAGIC: bytes
+    SALT_LEN: '16'
+    NONCE_LEN: '12'
+    PBKDF2_ITERATIONS: '200000'
+  interface:
+    classes:
+    - name: KeyDerivationError
+      description: Raised when the backup password is missing or invalid (never stores the password).
+    - name: DecryptError
+      description: Raised when an archive cannot be verified/decrypted with the provided password.
+    functions:
+    - signature: derive_key(password, salt)
+      role: Derive a 256-bit AES key from `password` and 16-byte `salt` via PBKDF2-HMAC-SHA256.
+    - signature: encrypt_bytes(plaintext, password)
+      role: Encrypt `plaintext` bytes using password-derived AES-256-GCM.
+    - signature: decrypt_bytes(blob, password)
+      role: Verify & decrypt a `ZBAK1` payload; raises `DecryptError` on tamper or wrong password.
+    - signature: encrypt_file(src_path, dst_path, password)
+      role: Atomically encrypt `src_path` to `dst_path` (`.tmp` + `os.replace`).
+    - signature: decrypt_file(src_path, dst_path, password)
+      role: Atomically decrypt `src_path` to `dst_path` only if the GCM tag validates.
+  dependencies:
+    internal: []
+    external_roles:
+    - cryptography
+  references:
+  - label: 'ADR-0008: Encrypted ZBAK1 Backup Format'
+    ref: 01-overview/decisions.md#adr-0008
+  - label: ZBAK1 Binary Layout
+    ref: 05-schemas/data/
+  - label: arc42 Building Block View
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
+- id: core/backup/snapshot
+  subsystem: Encrypted Backup Engine
+  scale: Medium
+  baseline: Build b421
+  purpose: Consistent SQLite Online Backup snapshots with SHA-256 CONTENTS.json & secret exclusion.
+  constants:
+    CONTENTS_NAME: '''CONTENTS.json'''
+    SQLITE_MAGIC: bytes
+  interface:
+    classes:
+    - name: SnapshotError
+      description: Raised when SQLite online backup or integrity check fails.
+    functions:
+    - signature: sha256_bytes(data)
+    - signature: sha256_file(path)
+    - signature: backup_sqlite_db(src_db, dst_db)
+      role: Copy `src_db` in one transaction via SQLite Online Backup API (pages=-1) + quick_check.
+    - signature: create_snapshot(staging_dir, config_dir, data_dir)
+      role: Stage sanitized config + state files and consistent SQLite backups, plus CONTENTS.json.
+    - signature: build_snapshot_zip(config_dir, data_dir)
+      role: Create a temporary staged snapshot and return `(zip_bytes, contents_manifest)`.
+  dependencies:
+    internal:
+    - core
+    external_roles:
+    - zipfile
+  references:
+  - label: arc42 Building Block View
+    ref: 01-overview/architecture-arc42.md#05-building-block-view

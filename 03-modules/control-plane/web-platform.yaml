@@ -1,6 +1,7 @@
-subsystem: web_platform
+domain: control-plane/web-platform
 baseline: Build b421
 mode: PURE-ARCHITECTURE
+summary: RBAC auth v2, blueprint DI, config operations, presets, bulk fleet controls, backup jobs & log rotation.
 module_count: 14
 modules:
 - id: web_platform/auth
@@ -83,9 +84,9 @@ modules:
     - werkzeug
   references:
   - label: OpenAPI 3.2.1 Control Plane Contract
-    ref: architecture/contracts/http/control-plane-openapi.yaml
+    ref: 04-contracts/http/control-plane-openapi.yaml
   - label: arc42 Building Block View
-    ref: architecture/arc42.md#05-building-block-view
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
 - id: web_platform/backup_job
   subsystem: Control Plane Platform
   scale: Medium
@@ -124,7 +125,7 @@ modules:
     - zipfile
   references:
   - label: arc42 Building Block View
-    ref: architecture/arc42.md#05-building-block-view
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
 - id: web_platform/bootstrap
   subsystem: Control Plane Platform
   scale: Compact
@@ -141,7 +142,7 @@ modules:
     internal: []
   references:
   - label: arc42 Building Block View
-    ref: architecture/arc42.md#05-building-block-view
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
 - id: web_platform/captcha_link
   subsystem: Control Plane Platform
   scale: Compact
@@ -171,7 +172,7 @@ modules:
     - web_platform.security
   references:
   - label: arc42 Building Block View
-    ref: architecture/arc42.md#05-building-block-view
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
 - id: web_platform/config_ops
   subsystem: Control Plane Platform
   scale: Medium
@@ -224,7 +225,7 @@ modules:
     - ui_presets
   references:
   - label: arc42 Building Block View
-    ref: architecture/arc42.md#05-building-block-view
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
 - id: web_platform/custom_presets
   subsystem: Control Plane Platform
   scale: Medium-Large
@@ -290,7 +291,7 @@ modules:
     internal: []
   references:
   - label: arc42 Building Block View
-    ref: architecture/arc42.md#05-building-block-view
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
 - id: web_platform/discord_check
   subsystem: Control Plane Platform
   scale: Compact
@@ -321,7 +322,7 @@ modules:
     internal: []
   references:
   - label: arc42 Building Block View
-    ref: architecture/arc42.md#05-building-block-view
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
 - id: web_platform/log_rotation
   subsystem: Control Plane Platform
   scale: Medium
@@ -372,7 +373,7 @@ modules:
     internal: []
   references:
   - label: arc42 Building Block View
-    ref: architecture/arc42.md#05-building-block-view
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
 - id: web_platform/runtime
   subsystem: Control Plane Platform
   scale: Medium-Large
@@ -419,7 +420,7 @@ modules:
     - bootstrap
   references:
   - label: arc42 Building Block View
-    ref: architecture/arc42.md#05-building-block-view
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
 - id: web_platform/security
   subsystem: Control Plane Platform
   scale: Medium
@@ -454,7 +455,7 @@ modules:
     internal: []
   references:
   - label: arc42 Building Block View
-    ref: architecture/arc42.md#05-building-block-view
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
 - id: web_platform/seed_presets
   subsystem: Control Plane Platform
   scale: Medium
@@ -478,7 +479,7 @@ modules:
     internal: []
   references:
   - label: arc42 Building Block View
-    ref: architecture/arc42.md#05-building-block-view
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
 - id: web_platform/system_inspector
   subsystem: Control Plane Platform
   scale: Medium
@@ -515,7 +516,7 @@ modules:
     - zipfile
   references:
   - label: arc42 Building Block View
-    ref: architecture/arc42.md#05-building-block-view
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
 - id: web_platform/ui_presets
   subsystem: Control Plane Platform
   scale: Medium
@@ -549,7 +550,7 @@ modules:
     internal: []
   references:
   - label: arc42 Building Block View
-    ref: architecture/arc42.md#05-building-block-view
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
 - id: web_platform/web_routes
   subsystem: Control Plane Platform
   scale: Medium-Large
@@ -578,6 +579,6 @@ modules:
     - flask
   references:
   - label: OpenAPI 3.2.1 Control Plane Contract
-    ref: architecture/contracts/http/control-plane-openapi.yaml
+    ref: 04-contracts/http/control-plane-openapi.yaml
   - label: arc42 Building Block View
-    ref: architecture/arc42.md#05-building-block-view
+    ref: 01-overview/architecture-arc42.md#05-building-block-view

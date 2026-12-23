@@ -1,6 +1,7 @@
-subsystem: dashboard
+domain: control-plane/dashboard
 baseline: Build b421
 mode: PURE-ARCHITECTURE
+summary: Web dashboard server, bilingual SPA architecture & fleet health evaluation rules.
 module_count: 3
 modules:
 - id: dashboard/app
@@ -62,7 +63,7 @@ modules:
     - werkzeug
   references:
   - label: arc42 Building Block View
-    ref: architecture/arc42.md#05-building-block-view
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
 - id: dashboard/frontend_architecture
   subsystem: Web Dashboard Frontend
   baseline: Build b421
@@ -107,4 +108,4 @@ modules:
     - core
   references:
   - label: arc42 Building Block View
-    ref: architecture/arc42.md#05-building-block-view
+    ref: 01-overview/architecture-arc42.md#05-building-block-view

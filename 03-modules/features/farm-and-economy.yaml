@@ -1,7 +1,8 @@
-subsystem: cogs
+domain: features/farm-and-economy
 baseline: Build b421
 mode: PURE-ARCHITECTURE
-module_count: 25
+summary: Gameplay, farming, hunting, quests, boss fights, gambling, gems, weapons, team builder & economy cogs.
+module_count: 16
 modules:
 - id: cogs/auto_open
   subsystem: Domain Feature Cogs
@@ -25,60 +26,7 @@ modules:
     - discord
   references:
   - label: arc42 Building Block View
-    ref: architecture/arc42.md#05-building-block-view
-- id: cogs/auto_vote
-  subsystem: Domain Feature Cogs
-  scale: Large (Core Subsystem)
-  baseline: Build b421
-  purpose: Headless Top.gg AutoVote cog running independently of the farm queue.
-  constants:
-    MAX_IP_SWITCHES: '2'
-    MAX_FLEET_STAGGER_SECONDS: '120.0'
-    RATE_LIMIT_MIN_SECONDS: '3600.0'
-    RATE_LIMIT_MAX_SECONDS: '3900.0'
-    CF_BACKOFF: (1800.0, 3600.0)
-    FAIL_BACKOFF_BASE_SECONDS: '600.0'
-    FAIL_BACKOFF_MAX_SECONDS: '3600.0'
-    FAIL_BACKOFF: (600.0, 900.0)
-  interface:
-    classes:
-    - name: VoteEgress
-      description: 'One outbound route for a Top.gg vote: a proxy from config/proxies.txt, or the main IP.'
-      methods:
-      - signature: direct(cls)
-      - signature: from_url(cls, url)
-    - name: AutoVote
-      description: Background cog that votes for OwO Bot on Top.gg independently of zelda_queue.
-      methods:
-      - signature: __init__(self, bot, db_path, client_cls, ip_switch_delay, vote_timeout)
-      - signature: get_telemetry(self)
-        role: Return structured live AutoVote status and Unix epoch timestamps for the Dashboard.
-      - signature: async register_actions(self)
-      - signature: async cog_unload(self)
-    functions:
-    - signature: normalize_egress_key(proxy)
-      role: Return a deterministic key identifying the outbound IP/proxy egress.
-    - signature: egress_cooldown_remaining(proxy, now)
-      role: Return remaining seconds of 429 cooldown for this egress, or 0.0.
-    - signature: trip_egress_cooldown(proxy, retry_after, now)
-      role: Trip a 60-65 minute (or Retry-After) 429 cooldown for this egress.
-    - signature: reset_egress_cooldowns()
-      role: Clear all per-egress 429 cooldowns (used by tests).
-    - signature: async setup(bot)
-  dependencies:
-    internal:
-    - core
-    - core.defaults
-    - modules.topgg_browser_voter
-    - modules.topgg_client
-    - utils
-    - utils.vote_pacer
-    external_roles:
-    - discord
-    - importlib
-  references:
-  - label: arc42 Building Block View
-    ref: architecture/arc42.md#05-building-block-view
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
 - id: cogs/boss
   subsystem: Domain Feature Cogs
   scale: Large (Core Subsystem)
@@ -118,7 +66,7 @@ modules:
     - discord
   references:
   - label: arc42 Building Block View
-    ref: architecture/arc42.md#05-building-block-view
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
 - id: cogs/c_p
   subsystem: Domain Feature Cogs
   scale: Medium-Large
@@ -148,50 +96,7 @@ modules:
     - discord
   references:
   - label: arc42 Building Block View
-    ref: architecture/arc42.md#05-building-block-view
-- id: cogs/channelswitch
-  subsystem: Domain Feature Cogs
-  scale: Compact
-  baseline: Build b421
-  purpose: Internal domain feature cogs component for Zelda System.
-  interface:
-    classes:
-    - name: ChannelSwitch
-      methods:
-      - signature: __init__(self, bot)
-      - signature: trigger_switch(self)
-      - signature: async register_actions(self)
-    functions:
-    - signature: async setup(bot)
-  dependencies:
-    internal:
-    - core.defaults
-    external_roles:
-    - discord
-  references:
-  - label: arc42 Building Block View
-    ref: architecture/arc42.md#05-building-block-view
-- id: cogs/control
-  subsystem: Domain Feature Cogs
-  scale: Compact
-  baseline: Build b421
-  purpose: Internal domain feature cogs component for Zelda System.
-  interface:
-    classes:
-    - name: Control
-      methods:
-      - signature: __init__(self, bot)
-      - signature: async on_message(self, message)
-    functions:
-    - signature: async setup(bot)
-  dependencies:
-    internal:
-    - core
-    external_roles:
-    - discord
-  references:
-  - label: arc42 Building Block View
-    ref: architecture/arc42.md#05-building-block-view
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
 - id: cogs/cookie
   subsystem: Domain Feature Cogs
   scale: Medium-Large
@@ -234,28 +139,7 @@ modules:
     - discord
   references:
   - label: arc42 Building Block View
-    ref: architecture/arc42.md#05-building-block-view
-- id: cogs/cooldown_manager
-  subsystem: Domain Feature Cogs
-  scale: Medium
-  baseline: Build b421
-  purpose: Internal domain feature cogs component for Zelda System.
-  interface:
-    classes:
-    - name: CooldownManager
-      methods:
-      - signature: __init__(self, bot)
-      - signature: async on_message(self, message)
-    functions:
-    - signature: async setup(bot)
-  dependencies:
-    internal:
-    - core.state
-    external_roles:
-    - discord
-  references:
-  - label: arc42 Building Block View
-    ref: architecture/arc42.md#05-building-block-view
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
 - id: cogs/daily
   subsystem: Domain Feature Cogs
   scale: Compact
@@ -282,7 +166,7 @@ modules:
     - discord
   references:
   - label: arc42 Building Block View
-    ref: architecture/arc42.md#05-building-block-view
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
 - id: cogs/gambling
   subsystem: Domain Feature Cogs
   scale: Medium
@@ -308,7 +192,7 @@ modules:
     - discord
   references:
   - label: arc42 Building Block View
-    ref: architecture/arc42.md#05-building-block-view
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
 - id: cogs/gems
   subsystem: Domain Feature Cogs
   scale: Medium-Large
@@ -336,7 +220,7 @@ modules:
     - discord
   references:
   - label: arc42 Building Block View
-    ref: architecture/arc42.md#05-building-block-view
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
 - id: cogs/giveaway
   subsystem: Domain Feature Cogs
   scale: Medium-Large
@@ -367,7 +251,7 @@ modules:
     - discord
   references:
   - label: arc42 Building Block View
-    ref: architecture/arc42.md#05-building-block-view
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
 - id: cogs/grinding
   subsystem: Domain Feature Cogs
   scale: Medium
@@ -399,7 +283,7 @@ modules:
     - discord
   references:
   - label: arc42 Building Block View
-    ref: architecture/arc42.md#05-building-block-view
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
 - id: cogs/huntbot
   subsystem: Domain Feature Cogs
   scale: Medium-Large
@@ -441,59 +325,11 @@ modules:
     - discord
   references:
   - label: 'ADR-0004: Strict HuntBot & Captcha Isolation'
-    ref: architecture/decisions.md#adr-0004
+    ref: 01-overview/decisions.md#adr-0004
   - label: HuntBot State Machine Diagram
-    ref: architecture/diagrams/05-huntbot-state-machine.mmd
+    ref: 02-diagrams/05-huntbot-state-machine.mmd
   - label: arc42 Building Block View
-    ref: architecture/arc42.md#05-building-block-view
-- id: cogs/level_quotes
-  subsystem: Domain Feature Cogs
-  scale: Medium
-  baseline: Build b421
-  purpose: Internal domain feature cogs component for Zelda System.
-  interface:
-    classes:
-    - name: LevelQuotes
-      methods:
-      - signature: __init__(self, bot)
-      - signature: get_random_quote(self, min_len, max_len)
-      - signature: async trigger_action_async(self)
-      - signature: trigger_action(self)
-      - signature: async register_actions(self)
-    functions:
-    - signature: async setup(bot)
-  dependencies:
-    internal:
-    - core
-    - core.defaults
-    external_roles:
-    - discord
-  references:
-  - label: arc42 Building Block View
-    ref: architecture/arc42.md#05-building-block-view
-- id: cogs/others
-  subsystem: Domain Feature Cogs
-  scale: Medium
-  baseline: Build b421
-  purpose: Internal domain feature cogs component for Zelda System.
-  interface:
-    classes:
-    - name: Others
-      methods:
-      - signature: __init__(self, bot)
-      - signature: get_emoji_names(self, text)
-      - signature: async on_message(self, message)
-      - signature: async register_actions(self)
-    functions:
-    - signature: async setup(bot)
-  dependencies:
-    internal:
-    - core.state
-    external_roles:
-    - discord
-  references:
-  - label: arc42 Building Block View
-    ref: architecture/arc42.md#05-building-block-view
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
 - id: cogs/quest
   subsystem: Domain Feature Cogs
   scale: Large (Core Subsystem)
@@ -540,70 +376,7 @@ modules:
     - uuid
   references:
   - label: arc42 Building Block View
-    ref: architecture/arc42.md#05-building-block-view
-- id: cogs/reactionbot
-  subsystem: Domain Feature Cogs
-  scale: Compact
-  baseline: Build b421
-  purpose: Internal domain feature cogs component for Zelda System.
-  interface:
-    classes:
-    - name: ReactionBot
-      methods:
-      - signature: __init__(self, bot)
-      - signature: async register_actions(self)
-      - signature: async on_message(self, message)
-    functions:
-    - signature: async setup(bot)
-  dependencies:
-    internal:
-    - core.defaults
-    external_roles:
-    - discord
-  references:
-  - label: arc42 Building Block View
-    ref: architecture/arc42.md#05-building-block-view
-- id: cogs/response_handler
-  subsystem: Domain Feature Cogs
-  scale: Large (Core Subsystem)
-  baseline: Build b421
-  purpose: Internal domain feature cogs component for Zelda System.
-  interface:
-    classes:
-    - name: ResponseHandler
-      methods:
-      - signature: __init__(self, bot)
-      - signature: match_command_type(self, content)
-        role: Map spaced/unspaced command text (e.g. 'owo h', 'owoh', 'o h', 'oh', 'owob') to canonical command type.
-      - signature: async on_message(self, message)
-      - signature: async on_message_edit(self, before, after)
-      - signature: extract_webhook_text(message, owner)
-        role: 'Full searchable text: content + embed title/description/fields/footer + flattened Components V2.'
-      - signature: extract_image_url(message)
-        role: First valid HTTP/HTTPS embed thumbnail or image URL (used for {animal_image_url}).
-      - signature: build_owo_preview(message, max_len, owner)
-        role: Build a single-line human-readable summary of an OwO message.  Combines content, embed title/description/fields,
-          and flattened Components V2 text. Whitespace is collapsed and the result capped.
-      - signature: extract_cowoncy_balance(text)
-        role: Extract Cowoncy integer balance from OwO text (content, embeds, or Components V2).  Replaces Discord custom
-          emoji tags `<:cowoncy:12345>` with their shortcode name so emoji snowflake IDs are never misread as Cowoncy digits.
-      - signature: extract_account_level(text, owner, allow_bare_level)
-        role: 'Extract the account''s OwO level from text or a Discord message (content, embeds, V2 text).  Supports `Level
-          45`, `Level: 45`, `Lvl 45`, `Lv. 45`, and `Lv 45` on profile/level replies while continuing to reject pet/battle
-          cards and give prompts.'
-    functions:
-    - signature: async setup(bot)
-  dependencies:
-    internal:
-    - core
-    - core.state
-    - utils
-    - utils.quest_ocr
-    external_roles:
-    - discord
-  references:
-  - label: arc42 Building Block View
-    ref: architecture/arc42.md#05-building-block-view
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
 - id: cogs/rpp
   subsystem: Domain Feature Cogs
   scale: Compact
@@ -626,40 +399,7 @@ modules:
     - discord
   references:
   - label: arc42 Building Block View
-    ref: architecture/arc42.md#05-building-block-view
-- id: cogs/security
-  subsystem: Domain Feature Cogs
-  scale: Large (Core Subsystem)
-  baseline: Build b421
-  purpose: Internal domain feature cogs component for Zelda System.
-  interface:
-    classes:
-    - name: Security
-      methods:
-      - signature: __init__(self, bot)
-      - signature: async cog_unload(self)
-      - signature: async record_captcha_solve(self, captcha_kind, solve_method, solved_result, emit_webhook)
-        role: Record solve metadata on the active challenge and optionally emit the deduplicated webhook.
-      - signature: async register_actions(self)
-      - signature: async play_beep(self)
-      - signature: async on_message(self, message)
-    functions:
-    - signature: async setup(bot)
-  dependencies:
-    internal:
-    - component_v2_zelda.parser
-    - core
-    - core.defaults
-    - core.state
-    - modules.webhook_manager
-    external_roles:
-    - discord
-    - plyer
-    - requests
-    - unicodedata
-  references:
-  - label: arc42 Building Block View
-    ref: architecture/arc42.md#05-building-block-view
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
 - id: cogs/sell_sac
   subsystem: Domain Feature Cogs
   scale: Compact
@@ -685,7 +425,7 @@ modules:
     - discord
   references:
   - label: arc42 Building Block View
-    ref: architecture/arc42.md#05-building-block-view
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
 - id: cogs/shop
   subsystem: Domain Feature Cogs
   scale: Medium
@@ -712,7 +452,7 @@ modules:
     - discord
   references:
   - label: arc42 Building Block View
-    ref: architecture/arc42.md#05-building-block-view
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
 - id: cogs/team_builder
   subsystem: Domain Feature Cogs
   scale: Medium
@@ -749,7 +489,7 @@ modules:
     - discord
   references:
   - label: arc42 Building Block View
-    ref: architecture/arc42.md#05-building-block-view
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
 - id: cogs/weapon
   subsystem: Domain Feature Cogs
   scale: Medium-Large
@@ -812,4 +552,4 @@ modules:
     - discord
   references:
   - label: arc42 Building Block View
-    ref: architecture/arc42.md#05-building-block-view
+    ref: 01-overview/architecture-arc42.md#05-building-block-view

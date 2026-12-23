@@ -1,0 +1,371 @@
+domain: integrations/ocr-and-logging
+baseline: Build b421
+mode: PURE-ARCHITECTURE
+summary: 2-pass quest OCR pipeline, quest/setup engines, portable OCR installer, ASCII banner & structured file logging.
+module_count: 9
+modules:
+- id: modules/file_logger
+  subsystem: External Integration Modules
+  scale: Medium-Large
+  baseline: Build b421
+  purpose: 'Session-pinned file logger for Zelda System. Creates a single startup-pinned session folder: Logs/<DD_MM_YYYY>/<HHMMSS>/
+    run.log (human-readable plain text, rotated at 25 MB) events.jsonl (compact 1-line JSON per event, rotated at 25 MB) errors.jsonl
+    (mirror of WARN/ERROR/CRITICAL/SECURITY/ALARM events) Even when a run crosses midnight, all logs stay in the startup-pinned
+    folder.'
+  constants:
+    NOISY_LIBRARY_WARNINGS: (str, str, str)
+  interface:
+    classes:
+    - name: SessionFileLogger
+      description: Thread-safe, startup-pinned session file logger with non-blocking queue + 25 MB rotation.
+      methods:
+      - signature: __init__(self)
+      - signature: flush(self, timeout)
+        role: Flush all currently queued log events to disk and wait up to `timeout` seconds.
+      - signature: shutdown(self, timeout)
+        role: Flush pending writes and stop the background writer thread cleanly.
+      - signature: configure(self, deep_debug, per_account_logs)
+      - signature: init(self, base_dir, start_dt, max_bytes)
+        role: Create and pin the session directory once per process/reset.
+      - signature: reset(self, base_dir, start_dt, disable, max_bytes)
+        role: Reset pinned session state (intended for deterministic tests).
+      - signature: session_dir(self)
+      - signature: is_initialized(self)
+      - signature: write_meta(self, meta)
+        role: Write redacted session_meta.json into the active session log folder.
+      - signature: write_event(self, level, message, account, category, ts, account_id, subsystem, ...)
+        role: Write a sanitized log event to run.log, events.jsonl, debug.jsonl, per-account logs, and optionally errors.jsonl.
+    - name: SessionLoggingHandler
+      description: Stdlib logging handler forwarding records into the active SessionFileLogger.
+      methods:
+      - signature: __init__(self, logger_instance)
+      - signature: emit(self, record)
+    functions:
+    - signature: redact_data(obj, _depth)
+      role: Recursively redact secrets inside structured JSON metadata.
+    - signature: strip_ansi(text)
+      role: Remove ANSI escape sequences and carriage returns from text.
+    - signature: redact_secrets(text)
+      role: Strip ANSI codes and redact tokens, cookies, webhooks, proxy credentials, and API keys.
+    - signature: derive_category(log_type, message)
+      role: Infer structured log category from log_type and message prefix/content.
+    - signature: init_session_logger(base_dir, start_dt, max_bytes, attach_stdlib_logging, install_excepthooks)
+      role: Initialize and pin the session log folder under `Logs/DD_MM_YYYY/HHMMSS/`.
+    - signature: get_session_log_dir()
+      role: Return the active startup-pinned session log directory, or None.
+    - signature: is_session_logger_initialized()
+      role: Return True when the session logger has a pinned directory.
+    - signature: reset_session_logger(base_dir, start_dt, disable, max_bytes, attach_stdlib_logging, install_excepthooks)
+      role: Reset the global session logger state (for unit tests).
+    - signature: write_log_event(level, message, account, category, ts, account_id, subsystem, data, ...)
+      role: Write a log event into the active session log directory.
+    - signature: write_trace_event(subsystem, event, message, account, account_id, data, level, ts)
+      role: Write a structured deep-debug trace event to `debug.jsonl` without cluttering console/run.log.
+    - signature: write_session_meta(meta)
+      role: Write redacted session startup metadata to `session_meta.json`.
+    - signature: configure_session_logger(deep_debug, per_account_logs)
+      role: Configure deep_debug (debug.jsonl) and per_account_logs (accounts/*.log) toggles.
+    - signature: install_asyncio_exception_handler(loop)
+      role: Attach an asyncio event-loop exception handler that mirrors unhandled task errors into errors.jsonl.
+    - signature: flush_session_logger(timeout)
+      role: Flush queued log entries to disk via the background writer thread.
+    - signature: shutdown_session_logger(timeout)
+      role: Flush pending logs and stop the background writer thread.
+  dependencies:
+    internal: []
+  references:
+  - label: arc42 Building Block View
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
+- id: modules/zelda_logs
+  subsystem: External Integration Modules
+  scale: Compact
+  baseline: Build b421
+  purpose: Internal external integration modules component for Zelda System.
+  interface:
+    classes:
+    - name: ZeldaLogs
+      methods:
+      - signature: __init__(self, last_logs_maxlen)
+      - signature: log(self, bot, log_type, message, data, subsystem)
+  dependencies:
+    internal:
+    - modules.file_logger
+    external_roles:
+    - rich
+  references:
+  - label: arc42 Building Block View
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
+- id: utils/quest_ocr/get_quest_details
+  subsystem: Quest OCR Extractors
+  scale: Medium-Large
+  baseline: Build b421
+  purpose: Download OwO Components V2 media gallery cards, stage to disk, and parse 2-pass OCR rows.
+  interface:
+    functions:
+    - signature: cleanup_orphan_ocr_files(staging_dir)
+      role: Remove leftover staged OCR image or `.part` files from interrupted runs.
+    - signature: build_staged_ocr_filename(username, user_id, sweep_id, cmd, tab, idx, ts_ms)
+      role: Build collision-proof explicit staged filename for an account/sweep/tab image slot.
+    - signature: is_valid_image_bytes(data)
+      role: Verify non-empty PNG, JPEG, or WebP magic header.
+    - signature: write_staged_image_atomic(data, filename, staging_dir)
+      role: Atomically write validated image bytes to `<staging_dir>/<filename>` via `.part` -> `os.replace`.
+    - signature: extract_all_board_media(message, components)
+      role: 'Extract all board image candidates in priority order: media_gallery (12) -> thumbnail (11) -> file (13) -> attachments
+        -> embeds.'
+    - signature: media_from_components(components)
+      role: Extract highest-priority media `{proxy_url, url}` from Components V2 nodes.
+    - signature: async download_media_bytes(media, fetcher)
+      role: Download image bytes preferring `proxy_url` (`media.discordapp.net`), falling back to `url`.
+    - signature: async download_board_image(message, media, fetcher, message_fetcher)
+      role: Fetch quest board image immediately, falling back once to re-fetching the message on 404.
+    - signature: make_bot_cdn_fetcher(bot, diagnostics)
+      role: Build a proxy-safe async `url -> bytes \
+    - signature: extract_quests(ocr_results)
+      role: Pair quest title lines and deduplicated `current/total` counters by vertical proximity.
+    - signature: async quests_from_bytes(image_bytes, tesseract_path)
+      role: Run local 2-pass OCR off the event loop (bounded concurrency) and extract quest rows.
+    - signature: async ocr_staged_file_sequential(filepath, tesseract_path)
+      role: Run sequential (Semaphore(1)) local 2-pass OCR on a staged disk image file.
+    - signature: async download_and_ocr_board_staged(message, components, fetcher, message_fetcher, username, user_id, sweep_id,
+        cmd, ...)
+      role: Download board image -> stage with explicit collision-proof filename -> OCR sequentially -> always delete.
+    - signature: async download_and_ocr_profile_card_staged(message, components, fetcher, message_fetcher, username, user_id,
+        staging_dir, tesseract_path)
+      role: Download an OwO profile/level card image -> stage to disk -> OCR sequentially -> always delete.
+  dependencies:
+    internal:
+    - utils.quest_ocr
+    external_roles:
+    - aiohttp
+    - types
+  references:
+  - label: arc42 Building Block View
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
+- id: utils/quest_ocr/local_ocr
+  subsystem: Quest OCR Extractors
+  scale: Medium-Large
+  baseline: Build b421
+  purpose: Local 2-pass Tesseract OCR reader for OwO quest & checklist PNG cards.
+  constants:
+    OCR_TIMEOUT_SECONDS: '25'
+    POSIX_PATHS: ('/usr/bin/tesseract', '/usr/local/bin/tesseract', str)
+  interface:
+    functions:
+    - signature: invalidate_tesseract_cache()
+      role: Clear cached Tesseract executable discovery results.
+    - signature: get_last_ocr_error()
+      role: Return the most recent OCR failure/unavailability reason, or '' when ready.
+    - signature: ocr_available()
+    - signature: portable_dir()
+    - signature: find_tesseract(config_path)
+      role: Locate Tesseract executable across Windows, Linux, and Termux and configure pytesseract.
+    - signature: tesseract_ready(tesseract_path)
+      role: Return True if Pillow, pytesseract, and a valid Tesseract binary are available.
+    - signature: get_text_from_image_local(image_bytes, tesseract_path)
+      role: Run 2-pass local Tesseract OCR on PNG bytes, returning `[{text, x_axis, y_axis}]` or `None`.
+    - signature: ocr_staged_image_file(filepath, tesseract_path)
+      role: Run 2-pass local Tesseract OCR directly on a staged image file on disk.  Uses a context manager so Windows file
+        handles are guaranteed closed before deletion.
+    - signature: ocr_profile_card_file(filepath, tesseract_path)
+      role: Run lightweight local Tesseract OCR on a staged profile/level PNG card on disk.  Returns extracted plain text
+        (combining PSM 6 and sparse-text PSM 11 if needed) or `None`. Uses a context manager so Windows file handles are guaranteed
+        closed before deletion.
+  dependencies:
+    internal: []
+  references:
+  - label: arc42 Building Block View
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
+- id: utils/quest_ocr/quest_types
+  subsystem: Quest OCR Extractors
+  scale: Medium-Large
+  baseline: Build b421
+  purpose: Canonical OwO quest & checklist classification across OCR cards and V2/embed text.
+  interface:
+    functions:
+    - signature: normalize_quest_phrase(text)
+      role: Lowercase quest text with markdown, custom emojis, and leading row numbers removed.
+    - signature: strip_counts(text)
+      role: Remove embedded integers so count-based tasks map to one canonical phrase.
+    - signature: match_quest_key(text)
+      role: Match a possibly noisy OCR or V2 phrase to its canonical `QUEST_IDS` key.
+    - signature: lookup_quest(text)
+      role: Return `QUEST_IDS` metadata dict for `text`, or `{}` when unknown.
+    - signature: extract_emote_verb(text)
+      role: Return an explicit OwO emote verb mentioned in a quest description, or None.
+    - signature: extract_gamble_mode(text)
+      role: Return explicit gamble subcommand ('cf', 'slots', 'bj') if required by quest text, else None.
+    - signature: shares_progress(quest_id)
+    - signature: is_passive(quest_id)
+    - signature: quest_delay_rank(quest_id)
+    - signature: classify_quests(fresh_quests)
+      role: Split extracted OCR quest rows into `(recognized, unknown)` preserving board order.
+    - signature: parse_v2_multiline_quest_rows(text_blocks)
+      role: Parse numbered multi-line Text-Mode quest blocks into raw quest rows.  `text_blocks` is a list of lines (or text
+        blobs containing newlines). Each row has `slot`, `pos`, `raw_title`, `title`, `description`, `quest` (`"title description"`
+        for :func:`classify_quests`), `current`, `total`, `complete`, `
+    - signature: is_v2_all_claimed_quests_board(text_lines, claim_ok)
+      role: 'Return True when a V2 Quests tab shows only claimed slot(s) and zero active quests.  Strict safety invariant:
+        returns False for blank, unparseable, or OCR-failed boards that lack explicit `CLAIMED` / `Rewards earned` / `finished
+        all of your quests` markers, or whenever any active unclaimed quest row'
+    - signature: evaluate_quest_solvability(row, bot, fleet_bots, now)
+      role: Evaluate quest solvability; delegates to :func:`core.quest_reroll.evaluate_quest_solvability`.
+  dependencies:
+    internal: []
+  references:
+  - label: arc42 Building Block View
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
+- id: zelda_engines/quest_engine
+  subsystem: High-Level Engines
+  scale: Large (Core Subsystem)
+  baseline: Build b421
+  purpose: 'Non-blocking Quest & Checklist automation engine inspired by kranus-enhanced: - Canonical phrase normalization
+    & delay-ranked task prioritization - Non-blocking execution (never stalls grinding.py when an alt/cooldown is unavailable)
+    - Safe stuck/unknown quest auto-reroll (only when no completed row awaits claim) - Automated pending checklist action
+    runner (daily, cookie, quest claim, hunt/battle nudges)'
+  constants:
+    STUCK_REROLL_HOURS: '6.0'
+  interface:
+    classes:
+    - name: QuestProgressTracker
+      description: Track per-quest progress timestamps to identify stuck quests for safe rerolling.
+      methods:
+      - signature: __init__(self)
+      - signature: update(self, quests, now)
+      - signature: stuck_seconds(self, quest, now)
+    - name: ZeldaQuestEngine
+      methods:
+      - signature: __init__(self, bot)
+      - signature: classify_task_id(cls, description)
+        role: Return canonical task ID for a quest description, or None when unrecognized.
+      - signature: note_quest_claim(self, ts)
+      - signature: get_reroll_status(self, owo_day)
+        role: Return structured per-account reroll status for auto/manual gates.
+      - signature: schedule_post_reroll_resweep(self, delay_seconds)
+        role: Schedule a one-shot delayed `owo quest` re-sweep to verify a reroll.
+      - signature: async request_slot_reroll(self, slot, force, resweep_delay)
+        role: Validate, enqueue `owo quest rr <slot>`, and schedule verification sweep.
+      - signature: verify_pending_reroll(self, new_quests)
+        role: Check whether the previous `owo quest rr` removed the intended row.
+      - signature: start(self)
+      - signature: async run_solver_tick(self, now)
+        role: Execute one non-blocking Checklist + Quest evaluation pass.
+      - signature: async execute_pending_checklist(self, checklist_state, now)
+        role: Execute doable pending OwO checklist items non-blockingly.
+      - signature: is_alt_quest(self, desc)
+    functions:
+    - signature: normalize_task_text(text)
+      role: Clean markdown, custom emojis, and leading row numbers from quest/checklist text.
+    - signature: classify_quest_task(description)
+      role: Classify an OwO quest or checklist description into structured task metadata.
+    - signature: pick_reroll_slot(quests, tracker, now, stuck_hours)
+      role: 'Return 1-based slot to reroll on the Quests board, or None.  Safety rule (from kranus-enhanced): never reroll
+        while any quest is completed/unclaimed, because claiming shifts row positions on OwO''s board.'
+  dependencies:
+    internal:
+    - core
+    - core.defaults
+    - core.state
+    - utils.quest_ocr
+  references:
+  - label: arc42 Building Block View
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
+- id: zelda_engines/setup_engine
+  subsystem: High-Level Engines
+  scale: Medium-Large
+  baseline: Build b421
+  purpose: Internal high-level engines component for Zelda System.
+  constants:
+    REQUIRED_VERSION_SUFFIX: '''+g20ae80b3'''
+  interface:
+    classes:
+    - name: ZeldaSetupEngine
+      methods:
+      - signature: __init__(self)
+      - signature: check_python(self)
+      - signature: check_git(self)
+      - signature: install_git(self)
+      - signature: ensure_directories(self)
+      - signature: ensure_config_files(self)
+      - signature: run_bootstrap(self)
+      - signature: verify_imports(self)
+      - signature: run_full_setup(self, force_bootstrap)
+      - signature: ensure_tesseract(self)
+        role: 'Install Tesseract into third_party/tesseract (Windows only). Never fatal: OCR is optional.'
+      - signature: environment_healthy(self)
+      - signature: load_accounts(self)
+      - signature: save_accounts(self, accounts)
+      - signature: load_proxies(self)
+      - signature: save_proxies(self, proxies)
+      - signature: remove_proxy(self, proxy_id)
+      - signature: async verify_token(self, token, channel_ids, proxy_url, proxy_auth)
+      - signature: parse_proxy_line(self, line)
+      - signature: bulk_import_proxies(self, text)
+      - signature: async test_proxy(self, proxy)
+  dependencies:
+    internal:
+    - core.state
+    - modules.file_logger
+    - utils
+    - utils.platform
+    external_roles:
+    - importlib
+  references:
+  - label: arc42 Building Block View
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
+- id: zelda_engines/tesseract_installer
+  subsystem: High-Level Engines
+  scale: Medium
+  baseline: Build b421
+  purpose: 'True-portable Tesseract OCR placement into `<repo_root>/third_party/tesseract/`. No installer is ever executed:
+    no UAC/admin prompt, no Registry writes, and no chance of the Flow (Windows): 1. Download the official UB-Mannheim setup
+    `.exe` into a temp dir (it is only READ as an archive). 2. Extract it with a 7-Zip that understands NSIS. `7zr.exe` alone
+    cannot open NSIS (verified), so when no suitable `7z.exe` is on PATH / in Program Files we download the official `7zr.exe`
+    (7z-format only), use it to unpack the official 7-Zip package (`7z*-x64.exe` is a plain 7z-format SFX that is also only
+    unpacked, never run) and obtain `7z.exe` + `7z.dll`, which do read NSIS. 3. Strip NSIS leftovers, make sure `tessdata/eng.traineddata`
+    exists (download from tessdata_fast if not). 4. Delete every temp file in `finally` and validate: exe exists, eng.traineddata
+    > 1 MB, `--version` == 0. Usage: python -B -m zelda_engines.tesseract_installer [--from-dir <existing install dir>]'
+  constants:
+    TESSERACT_VERSION: '''5.4.0.20240606'''
+    VERSION_TIMEOUT: '30'
+    EXTRACT_TIMEOUT: '600'
+    JUNK_NAMES: ('$PLUGINSDIR', '$R0', 'doc', 'Uninstall.exe', 'tesseract-uninstall.exe', 'winpath.exe')
+  interface:
+    classes:
+    - name: TesseractInstallError
+      description: Raised with an actionable message when portable placement fails.
+    functions:
+    - signature: default_target_dir()
+    - signature: validate_install(target_dir)
+      role: Return `(ok, reason)`; ok only if exe + eng.traineddata exist and `--version` exits 0.
+    - signature: install_portable(target_dir, downloader, extractor, find_7z)
+      role: Extract Tesseract into `target_dir` (default `third_party/tesseract`); return the version line.
+    - signature: install_from_directory(source_dir, target_dir)
+      role: 'Offline alternative: copy an existing, complete Tesseract install into the target folder.'
+    - signature: main(argv)
+  dependencies:
+    internal: []
+  references:
+  - label: arc42 Building Block View
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
+- id: zelda_ascii/zelda_ascii
+  subsystem: Terminal Banner Renderer
+  scale: Compact
+  baseline: Build b421
+  purpose: Zelda System — CLI ASCII Banner Renderer
+  constants:
+    BRAND: '''ZELDA SYSTEM'''
+    BUILD_LABEL: '''Build b411'''
+    NOISE: <str>
+  interface:
+    functions:
+    - signature: decode_frame(logo_lines, progress)
+    - signature: glitch_frame(logo_lines)
+    - signature: show_banner(banner_type, animate)
+  dependencies:
+    internal: []
+    external_roles:
+    - rich
+  references:
+  - label: arc42 Building Block View
+    ref: 01-overview/architecture-arc42.md#05-building-block-view

@@ -1,0 +1,268 @@
+domain: integrations/captcha-solvers
+baseline: Build b421
+mode: PURE-ARCHITECTURE
+summary: Tiered image/web captcha solver pipeline, HuntBot solver & 4 external solver provider adapters.
+module_count: 9
+modules:
+- id: modules/captcha_solver
+  subsystem: External Integration Modules
+  scale: Medium-Large
+  baseline: Build b421
+  purpose: Internal external integration modules component for Zelda System.
+  interface:
+    classes:
+    - name: CaptchaSolver
+      description: 'Solves OwO classic letter-word (3-8 char) security captchas. Tier 1: Local process-shared ONNX model (best.onnx)
+        with alpha compositing, contrast normalization, secondary NMS, confidence filtering, and strict expected_length left-to-right
+        x_center ordering. Tier 2: Fallback external case-sensitive OCR (YesCaptcha / Anti-Captcha ImageToTextTask) when ONNX
+        fai'
+      methods:
+      - signature: __init__(self, bot)
+      - signature: onnx_session(self)
+      - signature: async solve_image(self, url, letter_count)
+        role: Solve an image captcha for a given URL, file path, base64 string, or bytes. Tries local ONNX first on initial
+          attempt (non-blocking via `asyncio.to_thread`), falling back to configured external OCR APIs if ONNX fails or on
+          wrong-code retry.
+    functions:
+    - signature: setup_solver(bot)
+  dependencies:
+    internal: []
+    external_roles:
+    - PIL
+    - aiohttp
+    - numpy
+  references:
+  - label: arc42 Building Block View
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
+- id: modules/tiered_solver
+  subsystem: External Integration Modules
+  scale: Medium
+  baseline: Build b421
+  purpose: 'TieredCaptchaSolver - automatic multi-tier hCaptcha solving. Tier order: 1. Captchaly 2. YesCaptcha 3. Nopecha
+    4. AntiCaptcha 5. Local AI ONNX solver (letterword captchas only)'
+  invariants:
+  - 'Deterministic fallback chain: `Captchaly -> YesCaptcha -> NopeCHA -> AntiCaptcha` (paired with local shared CPU ONNX
+    for image captchas).'
+  - Resilient startup balance probe separates `auth`, `network`, and `no_credits` failure modes.
+  interface:
+    classes:
+    - name: TieredCaptchaSolver
+      methods:
+      - signature: __init__(self, bot)
+      - signature: reload(self)
+      - signature: async get_balance(self)
+        role: 'Balance for every activated tier: {name: balance}.'
+      - signature: async probe_all_balances(self)
+        role: Startup-resilient balance probe distinguishing network errors from zero-balance/auth.
+      - signature: async solve_hcaptcha(self, retries)
+        role: Try each activated tier in order with resilient balance gating and structured failure reports.
+      - signature: async solve_letterword(self, url, letter_count)
+        role: Local AI ONNX solver - last-resort tier for letterword captchas.
+    functions:
+    - signature: setup_tiered_solver(bot)
+  dependencies:
+    internal:
+    - core.defaults
+    - modules.services.anticaptcha
+    - modules.services.captchaly
+    - modules.services.nopecha
+    - modules.services.yescaptcha
+  references:
+  - label: 'ADR-0007: Tiered Captcha Solver & Wave Shield'
+    ref: 01-overview/decisions.md#adr-0007
+  - label: arc42 Building Block View
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
+- id: modules/web_solver
+  subsystem: External Integration Modules
+  scale: Medium-Large
+  baseline: Build b421
+  purpose: 'WebSolver - handles hCaptcha solving and the manual-solve queue. Supports both: - Single-service mode (legacy
+    `service` key), and - Tiered mode (set "tiered": true): automatically activates Nopecha -> YesCaptcha -> Captchaly ->
+    AntiCaptcha based on which API keys are present. Nopecha always tried first. Each tier tries 3 times before falling through.
+    Balance gating enabled.'
+  interface:
+    classes:
+    - name: WebSolver
+      methods:
+      - signature: __init__(self, bot)
+      - signature: async get_balance(self)
+      - signature: async solve_hcaptcha(self, retries)
+      - signature: async auto_verify(self, tries)
+      - signature: enqueue_manual_solve(cls, bot_id, captcha_url)
+      - signature: mark_verification_done(cls, bot_id)
+      - signature: async open_in_browser(captcha_url, bot)
+    functions:
+    - signature: setup_web_solver(bot)
+  dependencies:
+    internal:
+    - core.defaults
+    - core.state
+    - modules.services.anticaptcha
+    - modules.services.captchaly
+    - modules.services.nopecha
+    - modules.services.yescaptcha
+    - modules.tiered_solver
+    - utils.proxy_manager
+    external_roles:
+    - aiohttp
+    - webbrowser
+  references:
+  - label: arc42 Building Block View
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
+- id: modules/huntbot_solver
+  subsystem: External Integration Modules
+  scale: Medium
+  baseline: Build b421
+  purpose: Zelda System - HuntBot Password Solver
+  interface:
+    classes:
+    - name: ZeldaSolver
+      methods:
+      - signature: __init__(self)
+      - signature: async solve(self, image_input, session, confidence, proxy_kwargs, bot)
+    functions:
+    - signature: validate_huntbot_password(raw)
+      role: Return lowercased 5-letter ASCII password if valid, else empty string.
+    - signature: async solveHbCaptcha(captcha_url, session, proxy_kwargs, bot)
+  dependencies:
+    internal: []
+    external_roles:
+    - PIL
+    - numpy
+  references:
+  - label: arc42 Building Block View
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
+- id: modules/huntbot_manager
+  subsystem: External Integration Modules
+  scale: Compact
+  baseline: Build b421
+  purpose: Zelda System - HuntBot Upgrade Manager
+  interface:
+    classes:
+    - name: TraitSpec
+    - name: HuntBotManager
+      description: Implements the 'Meta Strategy' where traits are upgraded in stages to maximize profit and reach 24h duration
+        goals.
+      methods:
+      - signature: __init__(self)
+      - signature: allocate(self, essence, levels, invested, enabled, config)
+      - signature: compute_password_backoff(content, failure_streak)
+        role: Compute HuntBot-only retry delay (seconds) when password solving fails or resets.
+  dependencies:
+    internal: []
+  references:
+  - label: arc42 Building Block View
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
+- id: modules/services/anticaptcha
+  subsystem: Captcha Provider Adapters
+  scale: Medium
+  baseline: Build b421
+  purpose: Internal captcha provider adapters component for Zelda System.
+  interface:
+    classes:
+    - name: AntiCaptchaService
+      methods:
+      - signature: __init__(self, bot, api_key, site_key)
+      - signature: async get_balance(self)
+      - signature: async solve_hcaptcha(self, retries)
+      - signature: async solve_image(self, image_data, letter_count, retries)
+        role: Create and poll an Anti-Captcha ImageToTextTask.
+  dependencies:
+    internal: []
+    external_roles:
+    - aiohttp
+  references:
+  - label: arc42 Building Block View
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
+- id: modules/services/captchaly
+  subsystem: Captcha Provider Adapters
+  scale: Medium
+  baseline: Build b421
+  purpose: Captchaly hCaptcha service with enterprise auto-detection and resilient balance probing.
+  constants:
+    CAPTCHALY_TIMEOUT_SECONDS: '120'
+    VARIANT_STANDARD: '''standard'''
+    VARIANT_ENTERPRISE: '''enterprise'''
+    NESTED_BALANCE_PATHS: (('account', 'balance'), ('data', 'balance'), ('data', 'credits'))
+  interface:
+    classes:
+    - name: CaptchalyBalance
+    - name: CaptchalyService
+      description: Captchaly hCaptcha solver with standard/enterprise auto-detection and endpoint caching.
+      methods:
+      - signature: __init__(self, bot, api_key, site_key, auto_detect_enterprise, captcha_type)
+      - signature: known_variant(cls, site_key)
+      - signature: remember_variant(cls, site_key, variant)
+      - signature: forget_variant(cls, site_key)
+      - signature: endpoint_for(variant)
+      - signature: alternate_variant(self)
+      - signature: async probe_balance(self, session)
+      - signature: async get_balance(self)
+      - signature: async solve_hcaptcha(self, retries, force_variant)
+  dependencies:
+    internal: []
+    external_roles:
+    - aiohttp
+  references:
+  - label: arc42 Building Block View
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
+- id: modules/services/nopecha
+  subsystem: Captcha Provider Adapters
+  scale: Medium
+  baseline: Build b421
+  purpose: Internal captcha provider adapters component for Zelda System.
+  interface:
+    classes:
+    - name: NopeCaptchaService
+      methods:
+      - signature: __init__(self, bot, api_key, site_key)
+      - signature: async get_balance(self)
+      - signature: async solve_hcaptcha(self, retries)
+  dependencies:
+    internal: []
+    external_roles:
+    - aiohttp
+  references:
+  - label: arc42 Building Block View
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
+- id: modules/services/yescaptcha
+  subsystem: Captcha Provider Adapters
+  scale: Medium-Large
+  baseline: Build b421
+  purpose: YesCaptcha provider used by Zelda's OwO web-verification and image-captcha flows. The upstream project uses the
+    standard `createTask` -> `getTaskResult` protocol. This implementation keeps that protocol, adds `ImageToTextTask` support
+    for classic text-image captchas, enforces wall-clock deadlines, and preserves provider failure metadata so the security
+    state machine can decide whether retrying is useful instead of treating every failure as an ambiguous empty solution.
+  interface:
+    classes:
+    - name: YesCaptchaBalanceProbe
+      description: Structured YesCaptcha startup/runtime balance probe outcome.
+      methods:
+      - signature: usable(self)
+      - signature: startup_message(self)
+    - name: YesCaptchaProviderError
+      description: A credential-safe YesCaptcha API failure.
+      methods:
+      - signature: __init__(self, stage, code, message, retryable, http_status)
+      - signature: as_dict(self)
+    - name: YesCaptchaService
+      methods:
+      - signature: __init__(self, bot, api_key, site_key)
+      - signature: async get_balance(self)
+      - signature: async probe_balance_resilient(self, attempts, backoff_seconds)
+        role: Async resilient balance probe retrying transient network failures with backoff.
+      - signature: async solve_hcaptcha(self, retries)
+        role: Create and poll an hCaptcha task, returning a verified-shape token.
+      - signature: async solve_image(self, image_data, letter_count, retries)
+        role: Create and poll an ImageToTextTask, returning the case-sensitive solved string.
+    functions:
+    - signature: probe_yescaptcha_balance(api_key, attempts, backoff_seconds, post, sleep, min_points)
+      role: Probe YesCaptcha balance synchronously, retrying only transient network failures.
+  dependencies:
+    internal: []
+    external_roles:
+    - aiohttp
+    - requests
+  references:
+  - label: arc42 Building Block View
+    ref: 01-overview/architecture-arc42.md#05-building-block-view

@@ -1,0 +1,469 @@
+domain: core/safety-and-recovery
+baseline: Build b421
+mode: PURE-ARCHITECTURE
+summary: WaveShield, captcha stats/retry, loop & memory watchdogs, reconnect pacing, sleep & clean exit-75 cycling.
+module_count: 13
+modules:
+- id: core/captcha_retry
+  subsystem: Core Orchestration Layer
+  scale: Compact
+  baseline: Build b421
+  purpose: Smart retry decision logic for transient captcha provider failures.
+  constants:
+    RETRY_BACKOFF_SECONDS: (20.0, 40.0)
+    MAX_SOLVE_ROUNDS: '3'
+    MIN_SECONDS_LEFT: '180.0'
+  interface:
+    functions:
+    - signature: should_retry(failure_text, round_no, elapsed, timeout)
+      role: Return True only for transient provider/network failures with >=180s left before deadline.
+  dependencies:
+    internal: []
+  references:
+  - label: arc42 Building Block View
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
+- id: core/captcha_stats
+  subsystem: Core Orchestration Layer
+  scale: Medium
+  baseline: Build b421
+  purpose: Per-account captcha timestamp tracking and adaptive hunt/battle slowdown.
+  constants:
+    SLOWDOWN_STEPS: ((4, 1.75), (3, 1.5), (2, 1.25))
+    MAX_SLOWDOWN_FACTOR: '4.0'
+    REPLACE_TRIES: '4'
+    REPLACE_WAIT: '0.03'
+  interface:
+    classes:
+    - name: CaptchaStats
+      methods:
+      - signature: __init__(self, path, clock)
+      - signature: record_captcha(self, account_id, ts)
+      - signature: recent_captchas(self, account_id, window)
+      - signature: slowdown_factor(self, account_id)
+        role: Cooldown multiplier (>= 1.0) based on captchas in the last 72h.
+    functions:
+    - signature: async paced_wait(bot, base_seconds, stats, hunt_counter_obj)
+      role: Multiply command cooldown by captcha/hunt-zone factor ONLY when adaptive slowdown is enabled.
+  dependencies:
+    internal: []
+  references:
+  - label: arc42 Building Block View
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
+- id: core/captcha_wave
+  subsystem: Core Orchestration Layer
+  scale: Medium
+  baseline: Build b421
+  purpose: Process-wide captcha wave shield. When at least `WAVE_ACCOUNTS` distinct accounts hit a captcha within `WAVE_WINDOW_SECONDS`,
+    eligible sibling accounts are paused (`wave_hold`) for a randomized `HOLD_SECONDS` duration and released staggered over
+    `RESUME_SPREAD_SECONDS`.
+  invariants:
+  - Tracks distinct captcha-hit accounts within `WAVE_WINDOW_SECONDS = 300.0s`.
+  - Once `>= WAVE_ACCOUNTS (3)` distinct accounts hit bot-suspicion captcha, active non-flagged siblings enter `wave_hold`
+    for randomized `20–40m`, followed by staggered release over `10m`.
+  - Ignores accounts already paused by `captcha`, `manual`, `stopped`, `wave_hold`, or `deepsleep`, and excludes trigger accounts.
+  constants:
+    WAVE_ACCOUNTS: '3'
+  interface:
+    classes:
+    - name: WaveShield
+      methods:
+      - signature: __init__(self, clients_fn, clock, wall_clock, rng, timer, log, deepsleep_holding_fn)
+      - signature: note_captcha(self, account_id)
+        role: Record a captcha for `account_id`; return True if this triggered a wave hold.
+    functions:
+    - signature: note_captcha(account_id)
+  dependencies:
+    internal: []
+  references:
+  - label: 'ADR-0007: Tiered Captcha Solver & Wave Shield'
+    ref: 01-overview/decisions.md#adr-0007
+  - label: Captcha & WaveShield Flow
+    ref: 02-diagrams/06-captcha-and-wave-shield.mmd
+  - label: arc42 Building Block View
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
+- id: core/deepsleep_manager
+  subsystem: Core Orchestration Layer
+  scale: Medium
+  baseline: Build b421
+  purpose: 'Synchronised DeepSleep: fleet-wide pause/wake without disconnecting gateway sessions.'
+  constants:
+    STATE_SCHEMA: '1'
+    AWAKE: '''awake'''
+    SLEEPING: '''sleeping'''
+    STEP_SECONDS: '1.0'
+    POLL_SECONDS: '1.0'
+    WRITE_TRIES: '5'
+    WRITE_WAIT: '0.05'
+    DEFAULT_RUN_MINUTES: (80.0, 100.0)
+    DEFAULT_SLEEP_MINUTES: (120.0, 300.0)
+    DEFAULT_JITTER_SECONDS: (5.0, 45.0)
+  interface:
+    classes:
+    - name: DeepSleepManager
+      description: Shared fleet sleep/wake schedule.
+      methods:
+      - signature: __init__(self, settings, path, step, poll, clock, rng)
+      - signature: configure(self, settings)
+      - signature: start(self, settings)
+      - signature: stop(self, timeout)
+      - signature: restore(self)
+      - signature: tick(self)
+      - signature: enabled(self)
+      - signature: sleeping(self)
+      - signature: cycle(self)
+      - signature: wake_delay(self, account_index)
+      - signature: release_time(self, account_index)
+      - signature: holding(self, client)
+      - signature: async wait_until_awake(self, account_index, captcha_active)
+    functions:
+    - signature: captcha_in_progress(client)
+      role: True while account is solving or waiting on a captcha; DeepSleep lets it finish.
+    - signature: start(settings)
+    - signature: stop(timeout)
+    - signature: enabled()
+    - signature: sleeping()
+    - signature: holding(client)
+    - signature: cycle()
+    - signature: wake_delay(account_index)
+    - signature: async wait_until_awake(account_index, captcha_active)
+  dependencies:
+    internal: []
+  references:
+  - label: arc42 Building Block View
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
+- id: core/loop_watchdog
+  subsystem: Core Orchestration Layer
+  scale: Medium
+  baseline: Build b421
+  purpose: Sample stack frames when an account event loop stalls for >5s (never reads locals).
+  constants:
+    HEARTBEAT_SECONDS: '0.5'
+    TICK_SECONDS: '1.0'
+    REPEAT_SECONDS: '30.0'
+    STACK_FRAMES: '12'
+    DEFAULT_BLOCKED_AFTER: '5.0'
+  interface:
+    classes:
+    - name: LoopWatchdog
+      description: Daemon monitor that detects blocked asyncio event loops via heartbeat staleness.
+      methods:
+      - signature: __init__(self, blocked_after, tick_seconds, repeat_seconds, frames_fn, clock)
+      - signature: register(self, bot, thread_id)
+      - signature: unregister(self, bot)
+      - signature: start(self)
+      - signature: stop(self, timeout)
+      - signature: check(self, now)
+        role: Run one pass over registered bots; returns list of blocked reports emitted.
+    functions:
+    - signature: async run_heartbeat(bot)
+      role: Stamp `bot.loop_heartbeat_at` every HEARTBEAT_SECONDS while active.
+    - signature: stack_text(frame)
+      role: Format innermost STACK_FRAMES as `file:line func` without local variables.
+  dependencies:
+    internal:
+    - modules.file_logger
+  references:
+  - label: arc42 Building Block View
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
+- id: core/lost_command
+  subsystem: Core Orchestration Layer
+  scale: Compact
+  baseline: Build b421
+  purpose: Recover a hunt or battle command that silently fell out of the scheduler/queue cycle.
+  constants:
+    CHECK_EVERY_SECONDS: '60.0'
+    LOST_AFTER_SECONDS: '300.0'
+  interface:
+    classes:
+    - name: LostCommandWatch
+      description: Per-command watchdog that re-queues `cmd_id` if no activity/reply occurs for >300s.
+      methods:
+      - signature: __init__(self, bot, cmd_id, requeue, active, check_every, lost_after, clock)
+      - signature: alive(self)
+      - signature: due(self)
+      - signature: async check(self)
+      - signature: async run(self)
+      - signature: start(self)
+      - signature: stop(self)
+    functions:
+    - signature: is_lost(bot, cmd_id)
+      role: Return True when `cmd_id` is registered, not queued, not sending, and not awaiting reply.
+  dependencies:
+    internal: []
+  references:
+  - label: arc42 Building Block View
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
+- id: core/memory_watchdog
+  subsystem: Core Orchestration Layer
+  scale: Medium
+  baseline: Build b421
+  purpose: Process memory, object-census, and gc.freeze() watchdog.
+  constants:
+    TICK_SECONDS: '30.0'
+    FREEZE_AFTER_SECONDS: '300.0'
+    DEFAULT_LOG_EVERY_MINUTES: '10.0'
+    DEFAULT_REFREEZE_MINUTES: '60.0'
+    DEFAULT_WARN_PERCENT: '80.0'
+  interface:
+    classes:
+    - name: MemoryWatchdog
+      description: Tracks fleet RSS/caches and runs gc.freeze() 5 minutes after startup.
+      methods:
+      - signature: __init__(self, enabled, log_every_minutes, warn_percent, gc_freeze_enabled, gc_refreeze_minutes, freeze_after_seconds,
+          clients_fn, ...)
+      - signature: format_line(self, status, total, bots, up)
+      - signature: tick(self)
+      - signature: start(self)
+      - signature: stop(self, timeout)
+    functions:
+    - signature: read_status(path)
+      role: Return `{"rss", "peak", "swap"}` in bytes on Linux/ProcFS or Windows.
+    - signature: mem_total(path)
+    - signature: client_up(bot)
+    - signature: census(bots)
+      role: Count internal discord.py-self caches and asyncio tasks across fleet instances.
+    - signature: start(settings)
+    - signature: stop(timeout)
+  dependencies:
+    internal:
+    - modules.file_logger
+    external_roles:
+    - ctypes
+  references:
+  - label: arc42 Building Block View
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
+- id: core/reconnect_governor
+  subsystem: Core Orchestration Layer
+  scale: Medium
+  baseline: Build b421
+  purpose: Fleet-wide pacing and mass-disconnect backoff for gateway IDENTIFY/RESUME.
+  invariants:
+  - Serializes fleet gateway `IDENTIFY`/`RESUME` attempts with `min_interval_seconds = 3.0s`.
+  - Triggers randomized backoff (`30–120s` envelope) when `>= 10` disconnects occur inside `5.0s`.
+  interface:
+    classes:
+    - name: ReconnectGovernor
+      description: Serialize gateway IDENTIFY/RESUME attempts across the fleet and back off on mass drops.
+      methods:
+      - signature: __init__(self, min_interval_seconds, mass_threshold, mass_window_seconds, backoff_base_seconds, backoff_jitter_seconds,
+          backoff_duration_seconds, clock, ...)
+      - signature: async acquire(self)
+        role: Wait for a fleet-paced reconnect slot; returns total seconds waited.
+      - signature: set_min_interval(self, seconds)
+      - signature: configure_detection(self, mass_threshold, mass_window_seconds, backoff_base_seconds, backoff_jitter_seconds,
+          backoff_duration_seconds)
+      - signature: enter_backoff_mode(self, base_seconds, jitter_seconds, duration_seconds)
+      - signature: is_backoff_active(self)
+      - signature: current_delay(self)
+      - signature: record_disconnect(self)
+        role: Record a gateway disconnect; return True if mass-disconnect backoff triggered.
+      - signature: reset(self)
+  dependencies:
+    internal: []
+  references:
+  - label: arc42 §06 Runtime View
+    ref: 01-overview/architecture-arc42.md#06-runtime-view
+  - label: arc42 Building Block View
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
+- id: core/reply_fallback
+  subsystem: Core Orchestration Layer
+  scale: Medium
+  baseline: Build b421
+  purpose: Recover missed OwO channel replies and DM captcha warnings via REST history fallback.
+  constants:
+    DM_HISTORY_LIMIT: '5'
+  interface:
+    classes:
+    - name: FetchLimiter
+      description: Process-wide cap on concurrent Discord REST history reads.
+      methods:
+      - signature: __init__(self)
+      - signature: try_acquire(self, limit)
+      - signature: release(self)
+      - signature: async acquire(self, limit)
+    - name: ReplyFallback
+      description: Per-account fallback fetching missed OwO guild replies and DM captcha prompts.
+      methods:
+      - signature: __init__(self, bot, limiter, first_check_after, check_every, dm_check_every, max_concurrent_fetches, history_limit)
+      - signature: start(self)
+      - signature: stop(self)
+      - signature: note_dm_message(self, message)
+      - signature: async run(self)
+      - signature: async tick(self, now)
+      - signature: async read_channel(self, channel, after_id, since)
+      - signature: async read_messages(self, channel, after_id, since, limit, keep)
+      - signature: async check_dm(self)
+        role: While Gateway is down, poll OwO DM history so DM captchas are recovered immediately.
+    functions:
+    - signature: utc_timestamp(moment)
+  dependencies:
+    internal:
+    - core.global_rate_limiter
+    external_roles:
+    - discord
+  references:
+  - label: arc42 Building Block View
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
+- id: core/reset_guard
+  subsystem: Core Orchestration Layer
+  scale: Compact
+  baseline: Build b421
+  purpose: 'Reset guard: defer long breaks overlapping OwO daily reset until daily quests finish.'
+  constants:
+    HELD_LONG_BREAK_LOG: str
+    OWED_REST_LOG: str
+    OWED_RESTORED_LOG: str
+  interface:
+    functions:
+    - signature: last_owo_reset(now)
+    - signature: next_owo_reset(now)
+    - signature: day_done(bot, now)
+      role: Return True if the account's daily checklist & quest work appears complete.
+    - signature: holds_long_rest(bot, now, length)
+      role: Return True if a long break starting now would overlap the pre-reset window or unfinished post-reset quests.
+  dependencies:
+    internal:
+    - core
+    - core.defaults
+  references:
+  - label: arc42 Building Block View
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
+- id: core/rest_state
+  subsystem: Core Orchestration Layer
+  scale: Medium
+  baseline: Build b421
+  purpose: Rest timers and owed long breaks persisted to disk across restarts.
+  constants:
+    DEBOUNCE_SECONDS: '30.0'
+    REPLACE_TRIES: '4'
+    REPLACE_WAIT: '0.03'
+  interface:
+    classes:
+    - name: RestState
+      description: Thread-safe atomic persistence for per-account break timers and owed long rests.
+      methods:
+      - signature: __init__(self, path, clock)
+      - signature: get(self, uid)
+      - signature: update(self, uid, force)
+      - signature: flush(self, force)
+    functions:
+    - signature: owo_day_of(ts)
+      role: Return ISO date string of the OwO Pacific-time day holding `ts`.
+    - signature: owed_entry(seconds, now)
+    - signature: owed_valid(owed, now)
+  dependencies:
+    internal:
+    - core
+  references:
+  - label: arc42 Building Block View
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
+- id: core/session_cycle
+  subsystem: Core Orchestration Layer
+  scale: Medium-Large
+  baseline: Build b421
+  purpose: 'Session cycling: scheduled fleet rest followed by clean exit-75 restart & resume.'
+  invariants:
+  - Transitions `idle -> armed -> resting -> restarted` and terminates with intentional exit code **`75`**.
+  - Calls `standby.persist_for_restart()` first so flagged (`captcha`, `banned`, `fatal`) accounts are excluded from automatic
+    restart.
+  - Closes AutoVote clients, bot HTTP/gateway sessions, stops `BatchedSQLiteWorker`, checkpoints SQLite WAL (`TRUNCATE`),
+    and flushes all debounced writers before exiting.
+  constants:
+    RESTART_EXIT_CODE: '75'
+    TICK_SECONDS: '1.0'
+    BACKUP_AFTER_SECONDS: '120.0'
+  interface:
+    classes:
+    - name: SessionCycle
+      description: Manage scheduled idle/rest windows and clean process restarts (exit code 75).
+      methods:
+      - signature: __init__(self, rest_minutes, restart_after_rest, clock, restart_fn)
+      - signature: configure(self, rest_minutes, restart_after_rest, after_minutes)
+      - signature: arm_after(self, minutes, now)
+        role: Schedule entry into resting mode after `minutes` of active runtime.
+      - signature: arm_from_config(self, sc_cfg, now, start_ticker)
+        role: Configure and start scheduled session cycling from settings when enabled.
+      - signature: begin_rest(self, now, seconds)
+      - signature: is_resting(self, now)
+        role: Return True while the session cycle is actively in the `resting` state.
+      - signature: hold(self, reason)
+        role: Hold session restart when flagged/captcha accounts require operator attention.
+      - signature: settle(self)
+      - signature: run_now(self, manual)
+      - signature: request_restart(self, manual, bots)
+        role: Immediately persist clean accounts and trigger an exit-75 restart.
+      - signature: cancel(self)
+      - signature: tick(self, now)
+      - signature: snapshot(self)
+      - signature: start_ticker(self)
+    functions:
+    - signature: is_resting(now)
+      role: Return True when the global session cycle is actively in rest mode.
+  dependencies:
+    internal:
+    - core
+    - modules
+    - utils
+  references:
+  - label: Session Cycle State Diagram
+    ref: 02-diagrams/08-session-cycle-and-restart.mmd
+  - label: arc42 Building Block View
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
+- id: core/standby
+  subsystem: Core Orchestration Layer
+  scale: Medium
+  baseline: Build b421
+  purpose: Start-Idle / Standby boot controller and clean restart resume store.
+  invariants:
+  - Treat `resume_accounts.json` as valid only when age `<= MAX_AGE_SECONDS (600.0s)` with `CLOCK_SKEW_SECONDS (60.0s)` tolerance.
+  - '`is_flagged()` excludes accounts with `captcha_flag`, `banned`, active `captcha` pause, or fatal/kill/ban stop reasons.'
+  constants:
+    MAX_AGE_SECONDS: '600.0'
+    CLOCK_SKEW_SECONDS: '60.0'
+  interface:
+    functions:
+    - signature: configure(active, resume)
+      role: Configure process-wide standby behavior before launching fleet tasks.
+    - signature: is_active()
+    - signature: resumed_uids()
+    - signature: farming_started()
+      role: Record first moment any fleet account begins active farming.
+    - signature: farm_started_at()
+    - signature: is_flagged(bot)
+      role: Return True when the operator must inspect this account before restarting it.  Strictly excludes accounts with
+        `captcha_flag`, active `captcha` pause, banned status, or fatal/manual stop holds.
+    - signature: is_resumable(bot)
+      role: Return True if `bot` was actively running and is safe to auto-resume after restart.
+    - signature: collect_resumable_uids(bots)
+      role: Collect UIDs of running, unflagged accounts eligible for session-cycle restore.
+    - signature: save_running(uids, path, now)
+      role: Atomically write `uids` eligible to auto-resume after a session restart.
+    - signature: clear_resume(path)
+    - signature: take_resume_payload(path, now)
+      role: 'Read and consume the one-shot restart resume file.  Returns `{"uids": set[str], "names": set[str]}` for a fresh,
+        well-formed file, or None when the file is missing, malformed or older than `MAX_AGE_SECONDS`. `names` are fleet account
+        names (used to start accounts on boot); `uids` are Discord user ID'
+    - signature: take_resume(path, now)
+      role: Read and consume the one-shot restart resume file, returning valid UIDs or None.
+    - signature: remember_session(bots)
+      role: Capture currently running clean UIDs before session-stop closes bots.
+    - signature: persist_for_restart(bots, path, now)
+      role: Write resume_accounts.json excluding all flagged/captcha/banned accounts.
+    - signature: save_resume_accounts(accounts, path, now)
+      role: Persist the accounts that should start again on the next boot (one-shot resume file).  `accounts` pairs each fleet
+        account name with its live bot. Only accounts that pass `is_resumable` are kept (captcha, banned, manually paused
+        or standby accounts never resume), so a restart never wakes an account
+    - signature: enter(bot)
+      role: Place `bot` into Standby mode when Standby boot is enabled.
+    - signature: leave_if_resumed(bot)
+      role: Exit Standby immediately in `on_ready` if this account is in the restart resume set.
+    - signature: start_account(bot)
+      role: Start a standby-paused account from the Dashboard (refuses if captcha/ban flagged).
+  dependencies:
+    internal:
+    - core
+  references:
+  - label: Session Cycle State Diagram
+    ref: 02-diagrams/08-session-cycle-and-restart.mmd
+  - label: arc42 Building Block View
+    ref: 01-overview/architecture-arc42.md#05-building-block-view
