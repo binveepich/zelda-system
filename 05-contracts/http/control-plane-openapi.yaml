@@ -1,0 +1,690 @@
+openapi: 3.2.1
+info:
+  title: Zelda System Control Plane API
+  version: "b421"
+  summary: Declarative HTTP and SSE contract for the Zelda System web control plane.
+  description: |
+    Pure interface specification derived from the internal control plane (`Build b421`).
+    All endpoints enforce session authentication (except login and health check),
+    never return raw Discord tokens, captcha API keys, or proxy credentials,
+    and validate settings writes against the user-tier allowlist.
+    No live endpoints or deployment stubs are included in this specification.
+  license:
+    name: GPL-3.0-or-later
+servers:
+  - url: https://control-plane.example.com
+    description: Conceptual non-live placeholder (binds privately via loopback or encrypted tunnel).
+tags:
+  - name: Auth
+  - name: Users
+  - name: Fleet
+  - name: Accounts
+  - name: Settings
+  - name: Presets
+  - name: Proxies
+  - name: Security
+  - name: Quests
+  - name: Telemetry
+  - name: Backup
+  - name: System
+security:
+  - sessionCookie: []
+paths:
+  /login:
+    post:
+      tags: [Auth]
+      security: []
+      summary: Authenticate operator session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email:
+                  type: string
+                  description: Case-insensitive username (3-64 chars) or email (<= 254 chars).
+                password:
+                  type: string
+                  minLength: 8
+                  maxLength: 256
+      responses:
+        "200":
+          description: Authenticated session established.
+        "401":
+          description: Invalid credentials (equalized via dummy hash check).
+        "429":
+          description: Rate limited.
+  /logout:
+    get:
+      tags: [Auth]
+      summary: Clear active operator session
+      responses:
+        "302":
+          description: Redirected to login view.
+  /api/health:
+    get:
+      tags: [System]
+      security: []
+      summary: Liveness probe
+      responses:
+        "200":
+          description: Control plane reachable.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: "ok" }
+  /api/auth/me:
+    get:
+      tags: [Auth]
+      summary: Current authenticated operator identity and role
+      responses:
+        "200":
+          description: Operator profile (no password hash).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OperatorUser"
+  /api/users:
+    get:
+      tags: [Users]
+      summary: List operator accounts (admin only)
+      responses:
+        "200":
+          description: Operator list.
+    post:
+      tags: [Users]
+      summary: Create operator account (admin only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password, role]
+              properties:
+                email: { type: string }
+                password: { type: string, minLength: 8, maxLength: 256 }
+                role: { type: string, enum: [admin, operator] }
+                display_name: { type: string }
+      responses:
+        "201":
+          description: Operator created.
+  /api/users/{uid}:
+    patch:
+      tags: [Users]
+      summary: Update operator metadata or role (admin only)
+      parameters:
+        - name: uid
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Updated. }
+    delete:
+      tags: [Users]
+      summary: Delete operator account (admin only)
+      parameters:
+        - name: uid
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Deleted. }
+  /api/users/{uid}/password:
+    post:
+      tags: [Users]
+      summary: Rotate operator password
+      parameters:
+        - name: uid
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Password rotated. }
+  /api/fleet/overview:
+    get:
+      tags: [Fleet]
+      summary: Fleet KPI summary and active subsystem statuses
+      responses:
+        "200": { description: Overview payload. }
+  /api/fleet/state:
+    get:
+      tags: [Fleet]
+      summary: Runtime lifecycle states across all managed accounts
+      responses:
+        "200": { description: State map. }
+  /api/fleet/start-all:
+    post:
+      tags: [Fleet]
+      summary: Start all enabled accounts
+      responses:
+        "200": { description: Start command queued. }
+  /api/fleet/pause-all:
+    post:
+      tags: [Fleet]
+      summary: Pause all running accounts
+      responses:
+        "200": { description: Pause command applied. }
+  /api/fleet/resume-all:
+    post:
+      tags: [Fleet]
+      summary: Resume eligible paused accounts
+      responses:
+        "200": { description: Resume command applied. }
+  /api/fleet/stop-all:
+    post:
+      tags: [Fleet]
+      summary: Stop all accounts
+      responses:
+        "200": { description: Stop command applied. }
+  /api/fleet/sync-cash:
+    post:
+      tags: [Fleet]
+      summary: Trigger balance synchronization across fleet
+      responses:
+        "200": { description: Sync initiated. }
+  /api/fleet/cycle-restart:
+    post:
+      tags: [Fleet]
+      summary: Trigger clean session-cycle restart (exit code 75)
+      responses:
+        "200": { description: Graceful restart initiated. }
+  /api/accounts/list:
+    get:
+      tags: [Accounts]
+      summary: List masked account summaries with runtime status and HuntBot state
+      responses:
+        "200": { description: Masked accounts list. }
+  /api/accounts:
+    get:
+      tags: [Accounts]
+      summary: Read masked account entries
+      responses:
+        "200": { description: Masked entries. }
+    post:
+      tags: [Accounts]
+      summary: Replace or append accounts atomically with pre-write backup
+      responses:
+        "200": { description: Saved atomically. }
+  /api/accounts/config:
+    get:
+      tags: [Accounts]
+      summary: Read account configuration summary (masked tokens)
+      responses:
+        "200": { description: Masked account configs. }
+    post:
+      tags: [Accounts]
+      summary: Update account configuration summary
+      responses:
+        "200": { description: Updated. }
+  /api/accounts/check-token:
+    post:
+      tags: [Accounts]
+      summary: Validate a Discord credential format and live status (rate limited)
+      responses:
+        "200": { description: Masked identity verification outcome. }
+        "429": { description: Sliding-window token check rate limit exceeded. }
+  /api/accounts/wizard:
+    post:
+      tags: [Accounts]
+      summary: Add-Account guided onboarding endpoint
+      responses:
+        "200": { description: Account registered and synced. }
+  /api/accounts/bulk:
+    post:
+      tags: [Accounts]
+      summary: Execute a bulk operation on up to 200 accounts
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action, accounts]
+              properties:
+                action:
+                  type: string
+                  enum:
+                    - start
+                    - pause
+                    - resume
+                    - stop
+                    - enable
+                    - disable
+                    - apply_preset
+                    - assign_quest_channel
+                    - copy_settings
+                accounts:
+                  type: array
+                  maxItems: 200
+                  items: { type: string }
+                params:
+                  type: object
+                  additionalProperties: true
+      responses:
+        "200": { description: Per-account outcome summary. }
+  /api/accounts/{uid}/action:
+    post:
+      tags: [Accounts]
+      summary: Execute lifecycle action on a single account
+      parameters:
+        - name: uid
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Action applied. }
+  /api/settings:
+    get:
+      tags: [Settings]
+      summary: Read global or effective per-account user-tier settings
+      parameters:
+        - name: uid
+          in: query
+          schema: { type: string }
+      responses:
+        "200": { description: Effective user-tier config and sparse override flags. }
+    post:
+      tags: [Settings]
+      summary: Validate and atomically save user-tier settings or sparse override
+      responses:
+        "200": { description: Saved with backup snapshot. }
+        "400": { description: Rejected by user-tier allowlist or schema validator. }
+  /api/settings/meta:
+    get:
+      tags: [Settings]
+      summary: Schema metadata, labels, and bounds for the settings editor
+      responses:
+        "200": { description: Editor metadata. }
+  /api/settings/{discord_uid}:
+    delete:
+      tags: [Settings]
+      summary: Clear per-account sparse override file and revert to global defaults
+      parameters:
+        - name: discord_uid
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Sparse override cleared. }
+  /api/basic-settings:
+    get:
+      tags: [Settings]
+      summary: Simplified Basic-mode settings projection
+      responses:
+        "200": { description: Basic view. }
+    post:
+      tags: [Settings]
+      summary: Save simplified Basic-mode settings
+      responses:
+        "200": { description: Updated. }
+  /api/ui/presets:
+    get:
+      tags: [Presets]
+      summary: List immutable built-in presets and editable custom presets
+      responses:
+        "200": { description: Built-in + custom preset catalogs plus UI icons/colors/paces. }
+  /api/ui/presets/{preset_id}:
+    get:
+      tags: [Presets]
+      summary: Read preset metadata, dotted patch, editability flag, and schema hints
+      parameters:
+        - name: preset_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Preset detail. }
+        "404": { description: Unknown preset. }
+    patch:
+      tags: [Presets]
+      summary: Update a custom preset freely, or only the accent color of a built-in preset
+      parameters:
+        - name: preset_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Preset updated. }
+        "400": { description: Attempted non-color edit on built-in preset. }
+  /api/ui/presets/{preset_id}/copy:
+    post:
+      tags: [Presets]
+      summary: Clone a custom preset (built-in presets cannot be copied)
+      parameters:
+        - name: preset_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Cloned custom preset. }
+  /api/ui/custom-presets:
+    post:
+      tags: [Presets]
+      summary: Snapshot saved global or account settings as a named custom preset
+      responses:
+        "200": { description: Custom preset saved. }
+  /api/ui/custom-presets/{preset_id}/overwrite:
+    post:
+      tags: [Presets]
+      summary: Overwrite a custom preset patch from a target scope
+      parameters:
+        - name: preset_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Custom preset overwritten. }
+  /api/ui/custom-presets/{preset_id}:
+    delete:
+      tags: [Presets]
+      summary: Delete a custom preset (built-in presets are locked)
+      parameters:
+        - name: preset_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Deleted. }
+  /api/ui/presets/apply:
+    post:
+      tags: [Presets]
+      summary: Apply a built-in or custom preset to global scope and/or selected accounts
+      responses:
+        "200": { description: Apply summary. }
+  /api/proxies:
+    get:
+      tags: [Proxies]
+      summary: List sanitized proxy pool entries with health telemetry
+      responses:
+        "200": { description: Proxy entries (credentials masked). }
+    post:
+      tags: [Proxies]
+      summary: Add single proxy entry
+      responses:
+        "200": { description: Added. }
+  /api/proxies/bulk:
+    post:
+      tags: [Proxies]
+      summary: Bulk import proxies supporting 6 text formats and AutoProtocol
+      responses:
+        "200": { description: Import counts. }
+  /api/proxies/test:
+    post:
+      tags: [Proxies]
+      summary: Probe proxy connectivity and latency
+      responses:
+        "200": { description: Probe results. }
+  /api/proxies/assign:
+    post:
+      tags: [Proxies]
+      summary: Distribute healthy proxies across accounts
+      responses:
+        "200": { description: Assignment map. }
+  /api/proxies/{proxy_id}:
+    delete:
+      tags: [Proxies]
+      summary: Remove a proxy entry
+      parameters:
+        - name: proxy_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Removed. }
+  /api/proxies/all:
+    delete:
+      tags: [Proxies]
+      summary: Clear all proxy entries
+      responses:
+        "200": { description: Cleared. }
+  /api/proxies/failed:
+    delete:
+      tags: [Proxies]
+      summary: Remove unhealthy proxy entries
+      responses:
+        "200": { description: Removed failed entries. }
+  /api/security/fleet:
+    get:
+      tags: [Security]
+      summary: Fleet captcha, ban, warning, and WaveShield posture
+      responses:
+        "200": { description: Fleet security snapshot. }
+  /api/security:
+    post:
+      tags: [Security]
+      summary: Update security toggles
+      responses:
+        "200": { description: Updated. }
+  /api/security/test:
+    post:
+      tags: [Security]
+      summary: Emit test security alert
+      responses:
+        "200": { description: Dispatched. }
+  /api/captcha/current:
+    get:
+      tags: [Security]
+      summary: Current active captcha challenge metadata (if any)
+      responses:
+        "200": { description: Challenge descriptor. }
+  /api/captcha/pending:
+    get:
+      tags: [Security]
+      summary: List pending manual captcha challenges across the fleet
+      responses:
+        "200": { description: Pending challenge list. }
+  /api/captcha/submit:
+    post:
+      tags: [Security]
+      summary: Submit manual captcha answer or solution
+      responses:
+        "200": { description: Submission accepted. }
+  /api/captcha/config:
+    get:
+      tags: [Security]
+      summary: Read captcha.toml service config with masked key presence indicators
+      responses:
+        "200": { description: Masked provider config. }
+    post:
+      tags: [Security]
+      summary: Atomically update captcha.toml settings and provider keys
+      responses:
+        "200": { description: Updated atomically. }
+  /api/captcha/balance:
+    get:
+      tags: [Security]
+      summary: Query configured provider balances
+      responses:
+        "200": { description: Balance report. }
+    post:
+      tags: [Security]
+      summary: Refresh provider balances with resilient failure classification
+      responses:
+        "200": { description: Balance probe report. }
+  /api/captcha/stats:
+    get:
+      tags: [Security]
+      summary: Aggregate captcha solve counters and provider metrics
+      responses:
+        "200": { description: Captcha statistics. }
+  /api/captcha/oauth_url:
+    post:
+      tags: [Security]
+      summary: Generate captcha verification link helper
+      responses:
+        "200": { description: Link helper payload. }
+  /api/captcha_challenge:
+    get:
+      tags: [Security]
+      summary: Fetch active web challenge payload for operator UI
+      responses:
+        "200": { description: Challenge payload. }
+  /api/captcha_solve:
+    post:
+      tags: [Security]
+      summary: Deliver resolved web challenge token
+      responses:
+        "200": { description: Token delivered. }
+  /api/quests/fleet:
+    get:
+      tags: [Quests]
+      summary: Fleet-wide Quests, Daily, and Weekly checklist status matrix
+      responses:
+        "200": { description: Grouped quest slots per account. }
+  /api/quests/reroll:
+    post:
+      tags: [Quests]
+      summary: Execute manual single-slot quest reroll guarded against row shift
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [uid, slot]
+              properties:
+                uid: { type: string }
+                slot: { type: integer, minimum: 1 }
+      responses:
+        "200": { description: Reroll executed and resweep scheduled. }
+        "400": { description: Guard rejected reroll (locked, exhausted, or row-shift hazard). }
+  /api/checklist/sweep:
+    post:
+      tags: [Quests]
+      summary: Trigger on-demand three-tab checklist sweep
+      responses:
+        "200": { description: Sweep queued. }
+  /api/webhook/test:
+    post:
+      tags: [Telemetry]
+      summary: Send a redacted test embed through the shared GlobalRateLimiter
+      responses:
+        "200": { description: Test webhook queued. }
+  /api/stats:
+    get:
+      tags: [Telemetry]
+      summary: Live per-account and aggregate fleet statistics
+      responses:
+        "200": { description: Telemetry stats. }
+  /api/history:
+    get:
+      tags: [Telemetry]
+      summary: Historical session and cash snapshots from SQLite WAL
+      responses:
+        "200": { description: History series. }
+  /api/history/analytics:
+    get:
+      tags: [Telemetry]
+      summary: Aggregated analytics series for dashboard charts
+      responses:
+        "200": { description: Analytics dataset. }
+  /api/stream:
+    get:
+      tags: [Telemetry]
+      summary: Live Server-Sent Events (SSE) telemetry and log stream
+      responses:
+        "200":
+          description: Redacted event stream (`text/event-stream`).
+          content:
+            text/event-stream:
+              schema:
+                type: string
+  /api/control:
+    post:
+      tags: [Fleet]
+      summary: Legacy unified fleet control action endpoint
+      responses:
+        "200": { description: Control action executed. }
+  /api/bot/command:
+    post:
+      tags: [Fleet]
+      summary: Dispatch an operator-approved command to a managed account
+      responses:
+        "200": { description: Command enqueued. }
+  /api/backup/export:
+    post:
+      tags: [Backup]
+      summary: Export password-encrypted ZBAK1 archive (admin only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password]
+              properties:
+                password: { type: string, minLength: 1 }
+      responses:
+        "200":
+          description: Binary ZBAK1 encrypted archive stream.
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+  /api/system/standby:
+    get:
+      tags: [System]
+      summary: Standby activation state and farm start timestamp
+      responses:
+        "200": { description: Standby descriptor. }
+  /api/system/inspect:
+    get:
+      tags: [System]
+      summary: Read-only host environment and subsystem diagnostics
+      responses:
+        "200": { description: Redacted system snapshot. }
+  /api/system/log-bundle:
+    get:
+      tags: [System]
+      summary: Download redacted diagnostic log bundle
+      responses:
+        "200":
+          description: Redacted log archive.
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+  /api/debug:
+    get:
+      tags: [System]
+      summary: Runtime diagnostic snapshot (redacted)
+      responses:
+        "200": { description: Debug payload. }
+  /api/debug_status:
+    get:
+      tags: [System]
+      summary: Lightweight subsystem health flags
+      responses:
+        "200": { description: Status flags. }
+components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: session
+  schemas:
+    OperatorUser:
+      type: object
+      properties:
+        id: { type: string }
+        email: { type: string }
+        display_name: { type: string }
+        role: { type: string, enum: [admin, operator] }
+        created_at: { type: string, format: date-time }
+    HuntBotStatus:
+      type: object
+      properties:
+        enabled: { type: boolean }
+        running: { type: boolean }
+        ready: { type: boolean }
+        ready_in_seconds: { type: integer, nullable: true }
+        cooldown_until: { type: number }
+        next_run_at: { type: number }

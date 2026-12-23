@@ -1,0 +1,62 @@
+%%{init: {'securityLevel': 'strict'}}%%
+erDiagram
+    SESSIONS {
+        integer id PK
+        text date
+        text start_time
+        text end_time
+        integer hunts
+        integer battles
+        integer commands
+        integer captchas
+        text user_id
+    }
+    CASH_HISTORY {
+        integer id PK
+        text timestamp
+        integer amount
+        text user_id
+    }
+    COMMAND_LOGS {
+        integer id PK
+        text timestamp
+        text log_type
+        text message
+    }
+    TOPGG_VOTES {
+        text user_id PK
+        text session_token
+        text cookies_json
+        real session_expires_at
+        real last_vote_at
+        real next_vote_at
+        real retry_after
+        integer total_votes
+    }
+    JOINED_GIVEAWAYS {
+        text user_id PK
+        text message_id PK
+        real joined_at
+    }
+    MONEY_TRANSFERS {
+        integer id PK
+        text owo_day UK
+        text sender_uid UK
+        text receiver_uid
+        integer amount
+        text state
+        integer confirmed_amount
+        text message_id
+        text error_reason
+        real created_at
+        real updated_at
+    }
+    MONEY_RECEIVER_STATE {
+        text owo_day PK
+        text receiver_uid PK
+        integer confirmed_total
+        integer fail_streak
+        integer suspended
+        real updated_at
+    }
+    MONEY_RECEIVER_STATE ||--o{ MONEY_TRANSFERS : "tracks daily limit for"
