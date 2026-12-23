@@ -1,0 +1,21 @@
+%%{init: {'securityLevel': 'strict'}}%%
+stateDiagram-v2
+    [*] --> Ready
+    Ready --> Dispatched: trigger_action()\n(no active cooldown_until / _next_run_at)
+    Ready --> CooldownActive: cooldown_until > now\n(preserve real OwO timer)
+    Ready --> ShortScheduled: _next_run_at > now\n(preserve 20s / 60s / 120s / backoff)
+    Dispatched --> CooldownActive: OwO returns remaining duration\nor <t:UNIX:R> timestamp
+    Dispatched --> PasswordPrompt: BEEP BOOP detected\n(text or Discord Reply)
+    PasswordPrompt --> ShortScheduled: huntbot_solver submits answer\n(schedule 120s confirm recheck)
+    PasswordPrompt --> ShortScheduled: Solve timeout / error\n(HuntBot-only backoff; NO WaveShield)
+    Dispatched --> ShortScheduled: "I AM BACK WITH ..."\n(20s restart delay)
+    Dispatched --> ShortScheduled: Missing duration\n(60s status probe)
+    Dispatched --> ShortScheduled: Insufficient cowoncy / invalid amt\n(HuntBot-only backoff)
+    CooldownActive --> Ready: now >= cooldown_until
+    ShortScheduled --> Ready: now >= _next_run_at
+    note right of PasswordPrompt
+        Strict Isolation Invariant:
+        NEVER sets captcha_flag
+        NEVER calls pause("captcha")
+        NEVER notifies WaveShield
+    end note

@@ -1,0 +1,18 @@
+%%{init: {'securityLevel': 'strict'}}%%
+stateDiagram-v2
+    [*] --> EcoPhase: preset = eco_farm_auto*
+    EcoPhase --> FarmPhase: lootboxes >= threshold (100)\nAND elapsed >= anti-flap (1800s)
+    FarmPhase --> EcoPhase: any primary gem <= 0\nAND boxes_left <= 0\nAND elapsed >= anti-flap (1800s)
+
+    state DormancyGuard {
+        [*] --> Normal
+        Normal --> GemDormant: gem_dormancy_enabled = true\nAND primary gems + boxes dry
+        GemDormant --> Normal: gems restocked\nOR now >= next OwO reset (Pacific)
+    }
+
+    note right of GemDormant
+        Suppresses risky farm/gamble commands.
+        Allows: daily, captcha, quest, checklist,
+        cookie, inv, check_balance, auto_vote,
+        boss, bf_*, level_quotes.
+    end note

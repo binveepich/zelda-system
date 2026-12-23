@@ -1,0 +1,29 @@
+%%{init: {'securityLevel': 'strict'}}%%
+flowchart TD
+    START["Start Tab Sweep\n(Quests -> Daily -> Weekly)"] --> DETECT{"Component V2\nprogress bars present?"}
+    DETECT -->|"Yes"| V2TEXT["Parse v2_text\n(descriptions, bars, rewards)"]
+    DETECT -->|"No (PNG Card)"| FETCH["Fetch PNG via Account Proxy\nBEFORE switching tab"]
+    FETCH --> STAGE["Write to ephemeral ocr_staging/\nUpscale 3x"]
+    STAGE --> PASS1["OCR Pass 1 (--psm 4)\nExtract quest text & rewards"]
+    PASS1 --> PASS2["OCR Pass 2 (--psm 11)\nExtract right-aligned x/y"]
+    PASS2 --> CLEAN["Delete staged PNG immediately"]
+    V2TEXT --> MERGE["Build normalized slot rows"]
+    CLEAN --> MERGE
+
+    MERGE --> CLAIMCHK{"Any slot completed\n(x >= y)?"}
+    CLAIMCHK -->|"Yes"| CLAIM["Click Component V2 Claim\n(quests / checklist / weekly)"]
+    CLAIM --> VERIFY["Re-verify board before marking done"]
+    CLAIMCHK -->|"No"| PEERCHK{"Peer-dependent\nquest?"}
+    PEERCHK -->|"Yes"| COORD["QuestCoordinator\n(same-guild visible channel)"]
+    COORD --> TYPE{"Kind?"}
+    TYPE -->|"cookie"| COOKIE["Pick highest OwO-level\neligible recipient"]
+    TYPE -->|"battle_friend"| BF["Wait sent_message_id\nthen peer clicks Accept"]
+    TYPE -->|"action / pray / curse"| HELPER["Dispatch paired command"]
+
+    PEERCHK -->|"No"| REROLLCHK{"Unsolvable / stalled >6h\nor blocked >3h?"}
+    REROLLCHK -->|"Yes"| GUARD["6-Layer Auto-Reroll Guard"]
+    GUARD --> G1{"Not 0/0, not locked,\nprogress < 20%,\nreward < 1000,\nno unclaimed finished,\nvalid Reroll button?"}
+    G1 -->|"Pass"| EXEC["Click Reroll button\nPersist quest_rerolls.json"]
+    EXEC --> RESWEEP["Post-reroll resweep\n(6s delay)"]
+    G1 -->|"Fail"| SKIP["Fail closed (skip reroll)"]
+    REROLLCHK -->|"No"| DONE["Await next sweep cycle"]

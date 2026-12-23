@@ -1,0 +1,24 @@
+%%{init: {'securityLevel': 'strict'}}%%
+sequenceDiagram
+    participant P as MoneyFlow Planner
+    participant DB as SQLite WAL Ledger
+    participant S as Sender Account
+    participant O as OwO Bot
+    participant R as Warehouse Receiver
+
+    P->>P: Compute Pacific day_window\n(start + after_m .. end - before_m)
+    P->>P: Pick randomized slot & clamp amount\n(reserve, min/max_give, Lv 1-99 limits)
+    P->>DB: Query receiver confirmed_total & suspended
+    DB-->>P: Receiver eligible (fail_streak < 2)
+    P->>DB: INSERT money_transfers\n(state='planned', UNIQUE(owo_day, sender_uid))
+    S->>O: Send give command (to R, amount)
+    O-->>S: Confirmation card (<= 90s timeout)
+    S->>O: Click Confirm (Component V2)
+    alt Transfer Confirmed
+        O-->>S: "sent X cowoncy to ..."
+        S->>DB: UPDATE money_transfers (state='confirmed', confirmed_amount=X)
+        S->>DB: UPDATE money_receiver_state (confirmed_total += X, fail_streak = 0)
+    else Timeout / Failure
+        S->>DB: UPDATE money_transfers (state='failed', error_reason)
+        S->>DB: UPDATE money_receiver_state (fail_streak += 1; suspend if >= 2)
+    end

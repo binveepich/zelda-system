@@ -1,0 +1,197 @@
+asyncapi: 3.0.0
+info:
+  title: Zelda System Event Contracts
+  version: "b421"
+  description: |
+    Declarative event specification covering:
+    1. Outbound Discord Webhook notifications (Sky-Blue #0EA5E9, GlobalRateLimiter 3 req/s).
+    2. Control-plane Server-Sent Events (SSE) stream.
+    3. Internal in-process fleet coordination signals.
+    Compatibility policy: additive optional fields only (BACKWARD_TRANSITIVE).
+defaultContentType: application/json
+servers:
+  webhookSink:
+    host: webhook.example.com
+    protocol: https
+    description: Conceptual placeholder representing the operator-configured Discord webhook sink.
+  sseStream:
+    host: control-plane.example.com
+    protocol: https
+    description: Conceptual placeholder representing the authenticated control-plane SSE endpoint.
+  internalBus:
+    host: in-process.local
+    protocol: memory
+    description: In-process thread-safe coordinators and asyncio event signals.
+channels:
+  webhookSystemStartup:
+    address: webhook/system_startup
+    messages:
+      systemStartup:
+        $ref: "#/components/messages/WebhookEmbedEvent"
+    description: Mandatory coalesced fleet startup summary emitted once all_ready_event opens (Priority HIGH = 1).
+  webhookRarePet:
+    address: webhook/rare_pet
+    messages:
+      rarePet:
+        $ref: "#/components/messages/WebhookEmbedEvent"
+    description: Optional alert filtered by configured ranks S, L, F, H, d, B (Priority HIGH = 1).
+  webhookCaptcha:
+    address: webhook/captcha
+    messages:
+      captchaAlert:
+        $ref: "#/components/messages/WebhookEmbedEvent"
+    description: Critical bot-suspicion or HuntBot captcha alert with separate ping toggles (Priority CRITICAL = 0).
+  webhookCaptchaSolved:
+    address: webhook/captcha_solved
+    messages:
+      captchaSolved:
+        $ref: "#/components/messages/WebhookEmbedEvent"
+    description: Critical confirmation when ONNX, web tier, or manual submission resolves a captcha (Priority CRITICAL = 0).
+  webhookDaily:
+    address: webhook/daily
+    messages:
+      dailyReport:
+        $ref: "#/components/messages/WebhookEmbedEvent"
+    description: Daily reward, streak, and balance update (Priority LOW = 2).
+  webhookBoss:
+    address: webhook/boss
+    messages:
+      bossReport:
+        $ref: "#/components/messages/WebhookEmbedEvent"
+    description: Guild Boss participation and reward summary (Priority LOW = 2).
+  webhookRareBoxes:
+    address: webhook/rare_boxes
+    messages:
+      rareBoxDrop:
+        $ref: "#/components/messages/WebhookEmbedEvent"
+    description: Fabled Lootbox, Boss Crate, Weapon Crate, or Lootbox drop alert (Priority HIGH = 1).
+  webhookVote:
+    address: webhook/vote
+    messages:
+      voteReport:
+        $ref: "#/components/messages/WebhookEmbedEvent"
+    description: Top.gg AutoVote completion, cumulative total, and next schedule (Priority LOW = 2).
+  webhookBanAlert:
+    address: webhook/ban_alert
+    messages:
+      banAlert:
+        $ref: "#/components/messages/WebhookEmbedEvent"
+    description: Critical account ban alert rendered via BAN_WEBHOOK_TEMPLATE (Priority CRITICAL = 0).
+  controlPlaneSse:
+    address: /api/stream
+    messages:
+      telemetryEvent:
+        $ref: "#/components/messages/SseTelemetryEvent"
+    description: Authenticated, redacted live stream of fleet logs, metrics, and alert transitions.
+  coordWaveShield:
+    address: internal/wave_shield
+    messages:
+      waveHoldEvent:
+        $ref: "#/components/messages/WaveHoldSignal"
+    description: Fleet-wide pause/release coordination when >= 3 distinct accounts hit captcha in 300s.
+  coordSessionCycle:
+    address: internal/session_cycle
+    messages:
+      cycleRestartEvent:
+        $ref: "#/components/messages/SessionCycleSignal"
+    description: Rest-window transition and clean exit-75 restart signal after persisting resume_accounts.json.
+operations:
+  publishWebhookEvent:
+    action: send
+    channel:
+      $ref: "#/components/channels/webhookSystemStartup"
+    summary: Enqueue redacted embed into WebhookSender guarded by GlobalRateLimiter (3.0 req/s).
+  streamTelemetry:
+    action: send
+    channel:
+      $ref: "#/components/channels/controlPlaneSse"
+    summary: Push redacted live telemetry frames to authenticated operator browsers.
+  emitWaveHold:
+    action: send
+    channel:
+      $ref: "#/components/channels/coordWaveShield"
+    summary: Broadcast wave_hold pause and staggered 10-minute release timers to sibling accounts.
+  emitCycleRestart:
+    action: send
+    channel:
+      $ref: "#/components/channels/coordSessionCycle"
+    summary: Flush storage workers, checkpoint SQLite WAL, and exit with status 75.
+components:
+  channels:
+    webhookSystemStartup:
+      $ref: "#/channels/webhookSystemStartup"
+    controlPlaneSse:
+      $ref: "#/channels/controlPlaneSse"
+    coordWaveShield:
+      $ref: "#/channels/coordWaveShield"
+    coordSessionCycle:
+      $ref: "#/channels/coordSessionCycle"
+  messages:
+    WebhookEmbedEvent:
+      name: WebhookEmbedEvent
+      contentType: application/json
+      payload:
+        type: object
+        required: [event_id, priority, color, title, description, redacted]
+        properties:
+          event_id:
+            type: string
+            enum:
+              - system_startup
+              - rare_pet
+              - captcha
+              - captcha_solved
+              - daily
+              - boss
+              - rare_boxes
+              - vote
+              - ban_alert
+          priority:
+            type: integer
+            enum: [0, 1, 2]
+            description: "0 = CRITICAL, 1 = HIGH, 2 = LOW"
+          color:
+            type: string
+            example: "#0EA5E9"
+          title:
+            type: string
+          description:
+            type: string
+          footer:
+            type: string
+          redacted:
+            type: boolean
+            const: true
+    SseTelemetryEvent:
+      name: SseTelemetryEvent
+      contentType: application/json
+      payload:
+        type: object
+        required: [timestamp, category, message]
+        properties:
+          timestamp: { type: string, format: date-time }
+          account: { type: string }
+          category: { type: string }
+          message: { type: string }
+    WaveHoldSignal:
+      name: WaveHoldSignal
+      contentType: application/json
+      payload:
+        type: object
+        required: [wave_id, hit_count, held_count, hold_seconds, resume_spread_seconds]
+        properties:
+          wave_id: { type: integer }
+          hit_count: { type: integer, minimum: 3 }
+          held_count: { type: integer }
+          hold_seconds: { type: number, minimum: 1200, maximum: 2400 }
+          resume_spread_seconds: { type: number, const: 600 }
+    SessionCycleSignal:
+      name: SessionCycleSignal
+      contentType: application/json
+      payload:
+        type: object
+        required: [state, exit_code, resumed_uid_count]
+        properties:
+          state: { type: string, enum: [idle, armed, resting, restarted, cancelled, held] }
+          exit_code: { type: integer, enum: [0, 75] }
+          resumed_uid_count: { type: integer }

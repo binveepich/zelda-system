@@ -1,0 +1,24 @@
+%%{init: {'securityLevel': 'strict'}}%%
+flowchart TD
+    HIT["Bot-Suspicion Captcha Detected"] --> PAUSE["bot.pause('captcha')\n+ CRITICAL Webhook Alert"]
+    PAUSE --> WAVE["WaveShield.note_captcha(account_id)"]
+    WAVE --> COUNT{">= 3 distinct accounts\nwithin 300s?"}
+    COUNT -->|"Yes"| HOLD["Select active non-flagged siblings\nPause with 'wave_hold' (20-40m)"]
+    HOLD --> RELEASE["Staggered timer release\nover additional 10m"]
+    COUNT -->|"No"| NOHOLD["No fleet wave hold"]
+
+    PAUSE --> KIND{"Challenge Type?"}
+    KIND -->|"Letterword Image"| ONNX["Local Shared CPU ONNX Solver"]
+    ONNX -->|"Solved & Verified"| RESUME["Resume Account\n+ captcha_solved Webhook"]
+    ONNX -->|"Unavailable / Failed"| TIER["Tiered Web Solver Chain"]
+    KIND -->|"Web hCaptcha"| TIER
+    TIER --> T1["1. Captchaly"]
+    T1 -->|"Fail / No Credits"| T2["2. YesCaptcha"]
+    T2 -->|"Fail / No Credits"| T3["3. NopeCHA"]
+    T3 -->|"Fail / No Credits"| T4["4. AntiCaptcha"]
+    T4 -->|"Exhausted"| MANUAL["Queue for Operator Resolution\n(/api/captcha/current & submit)"]
+    T1 -->|"Solved"| RESUME
+    T2 -->|"Solved"| RESUME
+    T3 -->|"Solved"| RESUME
+    T4 -->|"Solved"| RESUME
+    MANUAL -->|"Verified"| RESUME

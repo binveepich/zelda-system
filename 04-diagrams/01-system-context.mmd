@@ -1,0 +1,29 @@
+%%{init: {'securityLevel': 'strict'}}%%
+flowchart LR
+    OP["Fleet Operator\n(admin / operator)"]
+    subgraph ZS["Zelda System Host Process"]
+        direction TB
+        WEB["Web Control Plane\n(REST + SSE, ENG/VNM)"]
+        FLEET["Multi-Account Fleet Runtime\n(2-100 Async Loops + Coordinators)"]
+        STORE["Local Storage\n(JSON/TOML + SQLite WAL + ZBAK1)"]
+        WEB <--> FLEET
+        FLEET <--> STORE
+        WEB <--> STORE
+    end
+
+    PROXY["Per-Account Proxy\n(SOCKS5/SOCKS4/HTTP)"]
+    POOL["Random Proxy Pool\n(AutoVote Egress)"]
+    DISCORD["Discord Gateway & REST/CDN"]
+    OWO["OwO Bot\n(408785106942164992)"]
+    SOLVERS["Captcha Web Providers\n(Captchaly / YesCaptcha / NopeCHA / AntiCaptcha / CapSolver)"]
+    TOPGG["Top.gg Voting Surface"]
+    HOOK["Discord Webhook Sink\n(#0EA5E9, 3 req/s)"]
+
+    OP <-->|"Authenticated HTTP + SSE"| WEB
+    FLEET <-->|"Isolated Account Traffic"| PROXY
+    PROXY <--> DISCORD
+    DISCORD <--> OWO
+    FLEET -->|"Challenge Only (No Discord Token)"| SOLVERS
+    FLEET -->|"Decoupled HTTP / Browser"| POOL
+    POOL --> TOPGG
+    FLEET -->|"Redacted Alert Embeds"| HOOK
