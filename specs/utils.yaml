@@ -74,20 +74,19 @@ modules:
   subsystem: Shared Utilities & Persistence
   scale: Medium-Large
   baseline: Build b421
-  purpose: Idempotent configuration migrator & per-account sparse compactor. Converts any legacy settings.json (NeuraSelf
+  purpose: Idempotent configuration migrator & per-account sparse compactor. Converts any legacy settings.json (v1/legacy
     era) into the required_settings.json.example.txt canonical schema while preserving 100% of user credentials, API keys,
     webhook URLs, target IDs, channel lists, toggles, and customized tuning values. Output schema is flat + nested commands
     tree (matches required_settings.json.example.txt).
   constants:
-    LEGACY_WEBHOOK_USERNAMES: ('Neura-Self', 'NeuraSelf', 'Neura', 'Zelda-System')
+    LEGACY_WEBHOOK_USERNAMES: ('Legacy-Bot', 'LegacyBot', 'Legacy', 'Zelda-System')
   interface:
     functions:
     - signature: is_legacy_config(cfg)
       role: 'Return True if cfg has the old 7-section or legacy webhook structure.  Canonical flat configs and sparse per-account
         overrides (e.g. `{"commands": {...}}`) return False so per-account overrides never get expanded with default values.'
     - signature: upgrade_legacy_webhook_identity(wh)
-      role: Upgrade legacy webhook identity in-place (username + avatar). Returns True if changed.  Only legacy names (Neura-Self
-        / NeuraSelf / Neura / Zelda-System / bot_name) and a blank or old avatar are rewritten; `url`, `ping_user_id`, `pet_ranks`
+      role: Upgrade legacy webhook identity in-place (username + avatar). Returns True if changed.  Only legacy names (v1/legacy / Zelda-System / bot_name) and a blank or old avatar are rewritten; `url`, `ping_user_id`, `pet_ranks`
         and `events` are never touched.
     - signature: needs_boss_guild_migration(cfg)
       role: Return True if *cfg* carries legacy boss guild flags awaiting conversion to `guild_mode`.
@@ -135,7 +134,7 @@ modules:
     - signature: flush_writes(timeout, db_path)
     - signature: shutdown_workers(timeout)
     - signature: migrate_legacy_history_db(new_path, legacy_path)
-      role: 'Move data/neura_history.db (+ -wal/-shm) to data/zelda_history.db when the new file does not exist yet.  Zero
+      role: 'Move legacy history SQLite database (+ -wal/-shm) to data/zelda_history.db when the new file does not exist yet.  Zero
         data loss: files are renamed (not copied/truncated); if the target already exists nothing is touched.'
     - signature: get_db(db_path)
     - signature: init_db(db_path)
