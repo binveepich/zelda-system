@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://zelda-system.example/schemas/config/accounts.schema.json",
+  "title": "config/accounts.json",
+  "description": "Managed account registry schema. Zero secrets stored in specification.",
+  "type": "object",
+  "required": [
+    "accounts"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "accounts": {
+      "type": "array",
+      "description": "List of managed Discord account records.",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "token",
+          "channels",
+          "enabled"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Operator-facing alias used in control plane and logs."
+          },
+          "token": {
+            "type": "string",
+            "description": "Discord credential (secret). Never returned raw by API or logs; masked previews only."
+          },
+          "channels": {
+            "type": "array",
+            "items": {
+              "type": [
+                "string",
+                "integer"
+              ]
+            },
+            "description": "Target guild channel identifiers assigned to this account."
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Controls participation in wave launches and fleet bulk starts."
+          },
+          "proxy_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional reference to an entry in proxies pool for zero-leak isolation."
+          },
+          "settings_mode": {
+            "type": "string",
+            "enum": [
+              "shared",
+              "per_account"
+            ],
+            "default": "shared",
+            "description": "'shared' inherits global settings; 'per_account' applies <uid>_settings.json sparse override."
+          }
+        }
+      }
+    }
+  }
+}

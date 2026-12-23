@@ -2,49 +2,69 @@
 
 # Zelda System — Blueprint Kiến Trúc Toàn Hệ Thống (`Build b421`)
 
-> **Thông báo `PURE-ARCHITECTURE` (Zero-Executable-Code):** Repository này mô phỏng **nguyên bản cấu trúc thư mục và phân tách module của Zelda System**, nhưng **mỗi tệp đều là tài liệu đặc tả kiến trúc (`.md`, `.mmd`, `.yaml`, `.dbml`)** — hoàn toàn **0 tệp mã nguồn thực thi, 0 trọng số nhị phân, 0 secret và 0 hướng dẫn triển khai live**.
+> **Thông báo `PURE-ARCHITECTURE` (Zero-Executable-Code):** Repository này lưu đặc tả kiến trúc chuẩn công nghiệp của **Zelda System** theo nguyên tắc **đúng định dạng cho đúng vai trò** — chỉ **5 file `.md`** cho tài liệu diễn giải, còn lại toàn bộ bản đồ module, API, sự kiện, schema cấu hình, mô hình dữ liệu và sơ đồ đều dùng định dạng máy đọc được (`.yaml`, `.schema.json`, `.dbml`, `.mmd`). Hoàn toàn **0 tệp mã nguồn thực thi, 0 trọng số nhị phân, 0 secret và 0 hướng dẫn triển khai live**.
 >
-> Chuyên gia kỹ thuật hoặc AI Agent có thể đi thẳng vào từng thư mục (`core/`, `cogs/`, `modules/`, `web_platform/`, `utils/`, ...) để đọc chính xác vai trò, hằng số, chữ ký giao diện, phụ thuộc liên module, bất biến và sơ đồ state machine của từng thành phần rồi tái thiết kế độc lập. Liên hệ tác giả qua Discord nếu muốn cấp phép bộ mã nguồn thương mại đầy đủ.
+> Chuyên gia kỹ thuật hoặc AI Agent có thể đọc thẳng [`specs/manifest.yaml`](specs/manifest.yaml), các file JSON Schema trong [`schemas/config/`](schemas/config/), hợp đồng OpenAPI/AsyncAPI trong [`architecture/contracts/`](architecture/contracts/) và tài liệu chuẩn trong [`architecture/`](architecture/README.md) để nắm chính xác kiến trúc, hằng số, chữ ký giao diện, bất biến và state machine. Liên hệ tác giả qua Discord nếu muốn cấp phép bộ mã nguồn thương mại đầy đủ.
 
 | Thuộc tính | Giá trị |
 | :--- | :--- |
 | **Tên hệ thống** | Zelda System |
 | **Mốc kiến trúc** | `Build b421` *(một số ảnh minh họa giao diện giữ nhãn dựng `Build b306`)* |
-| **Quy mô bản đồ** | **116 đặc tả module** phản ánh cấu trúc thực + bộ đặc tả chuẩn `architecture/` + schema `config/` / `data/` / `models/` |
+| **Định dạng lưu trữ** | **5 `.md`** (giảm từ 170) · **15 `.yaml`** · **6 `.schema.json`** · **10 `.mmd`** · **1 `.dbml`** |
+| **Quy mô bản đồ** | **118 đặc tả module** + bộ chuẩn `architecture/` + JSON Schema `schemas/config/` + `schemas/data/` |
 | **Mô hình kiểm soát** | `3-NO` Gate (`0` code file · `0` bề mặt thực thi ẩn · `0` secret / runbook vận hành) |
-| **Ngôn ngữ** | `README.md`: Tiếng Việt · Toàn bộ đặc tả module & `architecture/`: **English** (tối ưu cho chuyên gia & AI) |
+| **Ngôn ngữ** | `README.md`: Tiếng Việt · Toàn bộ đặc tả kỹ thuật: **English** (tối ưu cho chuyên gia & AI) |
 | **Giấy phép** | GNU General Public License v3.0 — xem [LICENSE](LICENSE) |
 
 ---
 
-## 1. Cấu trúc Dự án (Mirrored Architecture Tree)
+## 1. Cấu trúc Repository (Multi-Format Blueprint)
 
 ```text
 zelda-system/
-├── zelda.md · zelda_setup.md · zelda_users.md · zelda_web.md · run_dashboard.md · platform_launchers.md
-├── core/                  # 35 đặc tả lõi điều phối, Boss/Quest coordinator, WaveShield, Eco, MoneyFlow, ZBAK1
-│   └── backup/            # Mã hóa sao lưu AES-256-GCM (ZBAK1) & đóng gói snapshot
-├── cogs/                  # 25 đặc tả tính năng nghiệp vụ OwO (huntbot, boss, quest, cookie, auto_vote, security, ...)
-├── component_v2_zelda/    # Bộ giải mã Component V2 & điều phối tương tác gắn nonce
-├── modules/               # 16 đặc tả tích hợp ngoài (ONNX, tiered solver, Top.gg HTTP/browser, webhook, logger)
-│   └── services/          # 4 bộ thích ứng nhà cung cấp captcha
-├── utils/                 # 13 đặc tả hạ tầng (SQLite WAL batched worker, proxy 6 định dạng, atomic I/O, migration)
-│   └── quest_ocr/         # Pipeline OCR 2 lượt quét & phân loại quest
-├── web_platform/          # 14 đặc tả mặt phẳng điều khiển (RBAC auth v2, preset, bulk 200, blueprint DI)
-├── dashboard/             # Máy chủ web, health rules, đặc tả SPA song ngữ & static/assets/ (ảnh minh họa sạch)
-├── zelda_engines/         # Engine Quest/Checklist lai, Setup Engine & đặc tả bộ cài OCR portable
-├── zelda_ascii/           # Đặc tả render banner terminal
-├── config/                # Lược đồ cấu hình thuần túy (0 giá trị thật, 0 secret)
-├── data/                  # Lược đồ SQLite WAL (.dbml), từ điển runtime JSON/ZBAK1 & danh mục tĩnh
-├── models/                # Hợp đồng suy luận CPU ONNX dùng chung (0 file .onnx nhị phân)
-└── architecture/          # Suite tài liệu chuẩn ISO 29148, arc42 (12 mục), MADR 4.0.0, Mermaid strict, OpenAPI 3.2.1, AsyncAPI 3.0.0
+├── README.md                                  # Trang giới thiệu & điều hướng tổng quan (VNM)
+├── LICENSE                                    # GNU GPL v3.0
+├── architecture/                              # Suite chuẩn hóa ISO 29148, arc42, MADR 4.0.0, OpenAPI, AsyncAPI
+│   ├── README.md                              # Mục lục bộ đặc tả kiến trúc (ENG)
+│   ├── requirements.md                        # SRS tổng hợp, FR-01–FR-10, NFRs, BR-01–BR-22
+│   ├── arc42.md                               # Đầy đủ 12 mục arc42 trong 1 tài liệu liền mạch (§07 khái niệm)
+│   ├── decisions.md                           # Nhật ký ADR tổng hợp MADR 4.0.0 (0001–0008)
+│   ├── glossary.yaml                          # Từ điển thuật ngữ miền (YAML)
+│   ├── contracts/
+│   │   ├── http/control-plane-openapi.yaml    # Hợp đồng REST & SSE (OpenAPI 3.2.1)
+│   │   └── events/zelda-events-asyncapi.yaml  # Hợp đồng webhook & sự kiện nội bộ (AsyncAPI 3.0.0)
+│   └── diagrams/                              # 10 sơ đồ kiến trúc, state machine & ER (Mermaid strict)
+├── specs/                                     # Đặc tả 118 module dạng YAML có cấu trúc (AI & tool parse trực tiếp)
+│   ├── manifest.yaml                          # Chỉ mục tổng thể: thống kê & danh sách module theo phân hệ
+│   ├── entrypoints.yaml                       # zelda, zelda_setup, zelda_users, zelda_web, run_dashboard, launchers
+│   ├── core.yaml                              # 35 module core/ & core/backup/ (ZBAK1, coordinators, watchdogs)
+│   ├── cogs.yaml                              # 25 cog nghiệp vụ OwO (huntbot, boss, quest, cookie, auto_vote, ...)
+│   ├── modules.yaml                           # 16 module tích hợp ngoài & 4 services captcha
+│   ├── utils.yaml                             # 13 tiện ích hạ tầng & 3 module quest_ocr
+│   ├── web_platform.yaml                      # 14 module control plane (RBAC auth v2, preset, bulk 200)
+│   ├── dashboard.yaml                         # app, frontend_architecture, health_rules
+│   ├── engines.yaml                           # zelda_engines, component_v2_zelda, zelda_ascii
+│   └── models.yaml                            # Hợp đồng suy luận CPU ONNX dùng chung (0 file nhị phân)
+├── schemas/                                   # Lược đồ dữ liệu & cấu hình có thể validate tự động
+│   ├── config/                                # 6 tệp JSON Schema Draft 2020-12 (0 giá trị thật, 0 secret)
+│   │   ├── accounts.schema.json
+│   │   ├── auth.schema.json
+│   │   ├── captcha.schema.json
+│   │   ├── global_settings.schema.json
+│   │   ├── proxies.schema.json
+│   │   └── sparse_overrides.schema.json
+│   └── data/
+│       ├── zelda_history.dbml                 # Lược đồ SQLite WAL (DBML)
+│       ├── runtime_stores.schema.yaml         # JSON/TOML/Text runtime stores & khung mã hóa ZBAK1
+│       └── static_catalogs.schema.yaml        # Danh mục tĩnh (species, weapons, dialogues, templates)
+└── dashboard/static/assets/                   # Bộ ảnh minh họa giao diện sạch
 ```
 
 ---
 
 ## 2. Nền tảng Kiến trúc & Giao diện Minh họa
 
-**Zelda System** được thiết kế trên kiến trúc **Asyncio không chặn** điều phối **2–100 tài khoản Discord OwO** trong cùng một tiến trình chủ, tách biệt chặt các miền lỗi (*failure domains*) để tránh hiệu ứng dây chuyền trên cả Windows, Linux/Debian 13 CLI và Android Termux ARM64.
+**Zelda System** được thiết kế trên kiến trúc **Asyncio không chặn** điều phối **2–100 tài khoản Discord OwO** trong cùng một tiến trình chủ, tách biệt chặt các miền lỗi (*failure domains*) trên cả Windows, Linux/Debian 13 CLI và Android Termux ARM64.
 
 ### 2.1. Bảng điều khiển Web, Cổng xác thực & Giao diện Di động
 
@@ -84,18 +104,19 @@ zelda-system/
 
 ---
 
-## 3. Bản đồ Điều hướng Nhanh (English Specifications)
+## 3. Điều hướng Nhanh (English Specifications)
 
-| Khu vực | Lối vào trực tiếp | Điểm nhấn kỹ thuật |
+| Khu vực | Tệp chính | Định dạng |
 | :--- | :--- | :--- |
-| **Điểm khởi chạy gốc** | [`zelda.md`](zelda.md) · [`zelda_web.md`](zelda_web.md) · [`zelda_setup.md`](zelda_setup.md) · [`zelda_users.md`](zelda_users.md) · [`run_dashboard.md`](run_dashboard.md) · [`platform_launchers.md`](platform_launchers.md) | Vòng đời tiến trình, wave launch, mã thoát `75`, chế độ Standby & Config-Only |
-| **Lõi hệ thống (`core/`)** | [`core/README.md`](core/README.md) | 35 đặc tả gồm [`boss_coordinator.md`](core/boss_coordinator.md), [`quest_coordinator.md`](core/quest_coordinator.md), [`quest_reroll.md`](core/quest_reroll.md), [`captcha_wave.md`](core/captcha_wave.md), [`eco_automation.md`](core/eco_automation.md), [`money_flow.md`](core/money_flow.md), [`session_cycle.md`](core/session_cycle.md), [`backup/crypto.md`](core/backup/crypto.md) |
-| **Tính năng (`cogs/`)** | [`cogs/README.md`](cogs/README.md) | 25 cog gồm [`huntbot.md`](cogs/huntbot.md), [`boss.md`](cogs/boss.md), [`quest.md`](cogs/quest.md), [`security.md`](cogs/security.md), [`auto_vote.md`](cogs/auto_vote.md), [`cookie.md`](cogs/cookie.md) |
-| **Tích hợp (`modules/`)** | [`modules/README.md`](modules/README.md) | [`tiered_solver.md`](modules/tiered_solver.md), [`webhook_manager.md`](modules/webhook_manager.md), [`topgg_client.md`](modules/topgg_client.md), [`services/`](modules/services/README.md) |
-| **Hạ tầng (`utils/`, `component_v2_zelda/`, `zelda_engines/`)** | [`utils/README.md`](utils/README.md) · [`component_v2_zelda/README.md`](component_v2_zelda/README.md) · [`zelda_engines/README.md`](zelda_engines/README.md) | [`history_tracker.md`](utils/history_tracker.md), [`proxy_manager.md`](utils/proxy_manager.md), [`quest_ocr/`](utils/quest_ocr/README.md) |
-| **Control Plane (`web_platform/`, `dashboard/`)** | [`web_platform/README.md`](web_platform/README.md) · [`dashboard/README.md`](dashboard/README.md) | [`auth.md`](web_platform/auth.md), [`web_routes.md`](web_platform/web_routes.md), [`frontend_architecture.md`](dashboard/frontend_architecture.md) |
-| **Schema (`config/`, `data/`, `models/`)** | [`config/README.md`](config/README.md) · [`data/README.md`](data/README.md) · [`models/README.md`](models/README.md) | [`zelda_history.dbml`](data/zelda_history.dbml), [`runtime_state_stores.md`](data/runtime_state_stores.md), [`best_onnx_spec.md`](models/best_onnx_spec.md) |
-| **Suite chuẩn hóa (`architecture/`)** | [`architecture/README.md`](architecture/README.md) | Requirements (ISO 29148), arc42 (12 mục), MADR 4.0.0 (`0001`–`0008`), 10 Mermaid `strict`, OpenAPI 3.2.1, AsyncAPI 3.0.0, Glossary |
+| **Chỉ mục module toàn hệ thống** | [`specs/manifest.yaml`](specs/manifest.yaml) | YAML |
+| **Lõi & điều phối** | [`specs/core.yaml`](specs/core.yaml) · [`specs/entrypoints.yaml`](specs/entrypoints.yaml) | YAML |
+| **Tính năng & tích hợp** | [`specs/cogs.yaml`](specs/cogs.yaml) · [`specs/modules.yaml`](specs/modules.yaml) · [`specs/engines.yaml`](specs/engines.yaml) | YAML |
+| **Hạ tầng, Control Plane & ONNX** | [`specs/utils.yaml`](specs/utils.yaml) · [`specs/web_platform.yaml`](specs/web_platform.yaml) · [`specs/dashboard.yaml`](specs/dashboard.yaml) · [`specs/models.yaml`](specs/models.yaml) | YAML |
+| **Schema cấu hình** | [`schemas/config/global_settings.schema.json`](schemas/config/global_settings.schema.json) · [`accounts.schema.json`](schemas/config/accounts.schema.json) · [`auth.schema.json`](schemas/config/auth.schema.json) · [`captcha.schema.json`](schemas/config/captcha.schema.json) · [`proxies.schema.json`](schemas/config/proxies.schema.json) · [`sparse_overrides.schema.json`](schemas/config/sparse_overrides.schema.json) | JSON Schema 2020-12 |
+| **Mô hình dữ liệu & ZBAK1** | [`schemas/data/zelda_history.dbml`](schemas/data/zelda_history.dbml) · [`runtime_stores.schema.yaml`](schemas/data/runtime_stores.schema.yaml) · [`static_catalogs.schema.yaml`](schemas/data/static_catalogs.schema.yaml) | DBML / YAML |
+| **Suite kiến trúc chuẩn** | [`architecture/README.md`](architecture/README.md) · [`arc42.md`](architecture/arc42.md) · [`requirements.md`](architecture/requirements.md) · [`decisions.md`](architecture/decisions.md) · [`glossary.yaml`](architecture/glossary.yaml) | Markdown / YAML |
+| **API & Sự kiện** | [`control-plane-openapi.yaml`](architecture/contracts/http/control-plane-openapi.yaml) · [`zelda-events-asyncapi.yaml`](architecture/contracts/events/zelda-events-asyncapi.yaml) | OpenAPI 3.2.1 / AsyncAPI 3.0.0 |
+| **Sơ đồ hệ thống** | [`architecture/diagrams/01-system-context.mmd`](architecture/diagrams/01-system-context.mmd) (10 sơ đồ) | Mermaid `strict` |
 
 ---
 

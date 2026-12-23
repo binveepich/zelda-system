@@ -1,0 +1,583 @@
+subsystem: web_platform
+baseline: Build b421
+mode: PURE-ARCHITECTURE
+module_count: 14
+modules:
+- id: web_platform/auth
+  subsystem: Control Plane Platform
+  scale: Medium-Large
+  baseline: Build b421
+  purpose: 'Multi-user email + password authentication, RBAC and login rate limiting for zelda-web. Storage: `config/auth.json`
+    (schema_version 2), written atomically (tmp file + `os.replace`). Pure standard library + werkzeug; no Flask import at
+    module level except inside request helpers, so the CLI (`zelda_users.py`) can use :class:`AuthStore` without a web server.'
+  invariants:
+  - Schema v2 `auth.json` supporting `admin` and `operator` roles with username (`3–64` chars) or email (`<= 254` chars) login
+    IDs.
+  - Uses `scrypt` (fallback `pbkdf2:sha256:600000`) and evaluates a dummy hash for unknown accounts to equalize timing.
+  - Enforces password length bounds `[8, 256]` and sliding-window login rate limiting.
+  constants:
+    SCHEMA_VERSION: '2'
+    ROLES: ('admin', 'operator')
+  interface:
+    classes:
+    - name: AuthError
+      description: Domain error carrying a stable machine-readable `code`.
+      methods:
+      - signature: __init__(self, code, message, status)
+    - name: AuthStore
+      description: Thread-safe multi-user store backed by `auth.json`.  `path` may be a `Path`/`str` or a zero-arg callable
+        returning one (so callers can re-point the store at runtime).
+      methods:
+      - signature: __init__(self, path)
+      - signature: path(self)
+      - signature: load(self)
+        role: Load (migrating / initialising when needed) and return the v2 document.
+      - signature: secret_key(self)
+      - signature: list_users(self)
+      - signature: find_by_id(self, uid)
+      - signature: find_by_email(self, email)
+      - signature: has_users(self)
+      - signature: create_user(self, email, display_name, password, role)
+      - signature: update_user(self, uid, display_name, role, active)
+      - signature: set_password(self, uid, password)
+      - signature: delete_user(self, uid)
+      - signature: touch_login(self, uid)
+      - signature: verify_credentials(self, email, password)
+        role: Return `(user, reason)`. `reason` in ok \
+    - name: LoginRateLimiter
+      description: Bounded in-memory failed-login limiter keyed by `(ip, email)` and by `ip`.
+      methods:
+      - signature: __init__(self, max_attempts, window_seconds, max_keys, clock)
+      - signature: check(self, ip, email)
+        role: Return `(allowed, retry_after_seconds)`.
+      - signature: record_failure(self, ip, email)
+      - signature: clear(self, ip, email)
+      - signature: reset(self)
+    functions:
+    - signature: utc_now_iso()
+    - signature: normalize_email(email)
+    - signature: validate_email(email)
+      role: 'Validate a login id: an email address or a plain username (3-64 chars, no spaces/@/quotes).'
+    - signature: validate_role(role)
+    - signature: validate_password(password)
+    - signature: hash_password(password)
+      role: scrypt when the Python/OpenSSL build supports it, otherwise pbkdf2:sha256:600000.
+    - signature: new_secret_key()
+    - signature: is_valid_secret(value)
+    - signature: new_user_id()
+    - signature: public_user(user)
+      role: Safe projection (never includes the password hash).
+    - signature: atomic_write_json(path, data)
+    - signature: get_client_ip(req)
+      role: 'Real client IP: `CF-Connecting-IP` > first `X-Forwarded-For` hop > `remote_addr`.'
+    - signature: is_https_request(req)
+    - signature: mask_discord_token(token)
+      role: '`MTIz...abcd` style preview. Tokens too short to mask safely are fully hidden.'
+    - signature: token_ref(secret_key, token)
+      role: Stable opaque reference for an account token (HMAC; not reversible).
+    - signature: make_session_interface()
+      role: Session interface that marks the cookie `Secure` only on HTTPS requests.
+  dependencies:
+    internal: []
+    external_roles:
+    - werkzeug
+  references:
+  - label: OpenAPI 3.2.1 Control Plane Contract
+    ref: architecture/contracts/http/control-plane-openapi.yaml
+  - label: arc42 Building Block View
+    ref: architecture/arc42.md#05-building-block-view
+- id: web_platform/backup_job
+  subsystem: Control Plane Platform
+  scale: Medium
+  baseline: Build b421
+  purpose: 'Scheduled encrypted `.zbak` backups of `config/` + `data/` with N-copy retention. Reuses the bot core''s backup
+    primitives unchanged: * `core.backup.snapshot.build_snapshot_zip` - consistent SQLite online backup + CONTENTS.json (by
+    design it EXCLUDES live secrets: accounts.json, auth.json, proxies.txt, captcha.toml). * `core.backup.crypto` - AES-256-GCM
+    with a PBKDF2-derived key (`ZBAK1` header). For disaster recovery of a 24/7 server, `include_secrets=True` additionally
+    stores those excluded live files under `secrets/config/` inside the (still encrypted) archive, so a restore brings back
+    every account, login and proxy. Without the password the archive is unreadable.'
+  constants:
+    ARCHIVE_PREFIX: '''zelda-backup-'''
+    ARCHIVE_SUFFIX: '''.zbak'''
+    DEFAULT_KEEP: '7'
+  interface:
+    classes:
+    - name: BackupError
+    functions:
+    - signature: resolve_password(env, password_file)
+      role: Password from `--password-file` (first line) or the `ZELDA_BACKUP_PASSWORD` env var.
+    - signature: build_archive_zip(base_dir, include_secrets)
+    - signature: list_archives(out_dir)
+    - signature: prune(out_dir, keep)
+      role: Delete the oldest archives so that at most `keep` remain. Only touches our own file names.
+    - signature: create_backup(base_dir, out_dir, password, keep, include_secrets, now)
+    - signature: open_archive(path, password)
+    - signature: verify_backup(path, password)
+      role: Decrypt + check every SHA-256 in CONTENTS.json (and SECRETS.json when present).
+    - signature: restore_backup(path, password, dest, force)
+      role: 'Extract an archive into `dest` as a ready-to-copy tree: `dest/config` + `dest/data`.  Files from `secrets/config/`
+        are placed into `dest/config`. Refuses a non-empty `dest` unless `force` (never extract straight over a running install:
+        stop the service, then copy).'
+  dependencies:
+    internal: []
+    external_roles:
+    - zipfile
+  references:
+  - label: arc42 Building Block View
+    ref: architecture/arc42.md#05-building-block-view
+- id: web_platform/bootstrap
+  subsystem: Control Plane Platform
+  scale: Compact
+  baseline: Build b421
+  purpose: Idempotent runtime bootstrap for zelda-web (config templates, Logs/, data/).
+  constants:
+    EXAMPLE_SUFFIX: '''.example'''
+  interface:
+    functions:
+    - signature: ensure_runtime_configs(base_dir)
+      role: Create every missing live `config/<name>` from `config/<name>.example`.  * Never overwrites an existing live file.
+        * Ensures `Logs/` and `data/` exist. * Returns the list of live files that were created by this call.
+  dependencies:
+    internal: []
+  references:
+  - label: arc42 Building Block View
+    ref: architecture/arc42.md#05-building-block-view
+- id: web_platform/captcha_link
+  subsystem: Control Plane Platform
+  scale: Compact
+  baseline: Build b421
+  purpose: 'Remote captcha solving link for Discord webhooks. web-managed `config/webhook_templates.json` overlay: a copy
+    of the stock `data/webhook_templates.json` whose `captcha` alert gains a tap-to-open link to `<public_url>/#security`.
+    The bot core already prefers `config/webhook_templates.json` (and reloads it on mtime change), so no core file changes.
+    Rules: * A `config/webhook_templates.json` written by a human (no `_zelda_web_managed` marker) is never touched; :func:`sync_webhook_templates`
+    reports `user_override` instead. * When the public URL is unset, a previously web-managed overlay is removed (stock templates
+    again).'
+  constants:
+    MANAGED_MARKER: '''_zelda_web_managed'''
+    OVERLAY_NAME: '''webhook_templates.json'''
+    SECURITY_FRAGMENT: '''#security'''
+    LINK_FIELD_NAME: '''📱 Giải Captcha từ xa / Solve remotely'''
+  interface:
+    functions:
+    - signature: solve_url(public_url)
+    - signature: build_overlay(stock, public_url)
+      role: Return the stock templates document with the remote-solve link added to the captcha alert.
+    - signature: sync_webhook_templates(base_dir, public_url)
+      role: 'Create/refresh/remove the managed overlay. Returns `{"status": ..., "path": ..., "solve_url": ...}`.  status:
+        `written` \'
+  dependencies:
+    internal:
+    - web_platform.auth
+    - web_platform.security
+  references:
+  - label: arc42 Building Block View
+    ref: architecture/arc42.md#05-building-block-view
+- id: web_platform/config_ops
+  subsystem: Control Plane Platform
+  scale: Medium
+  baseline: Build b421
+  purpose: 'User-tier settings operations for zelda-web (Phase 2). * `backup_file` - rotate a copy of a config file into `data/config_backups/`
+    before it is replaced. * `pin_internal_tier` - make web saves unable to change engine/tuning keys (`INTERNAL_DEFAULTS`
+    only paths and `advanced_overrides`): they are always restored from what is on disk. * `SettingsOps` - read effective
+    user-tier settings and apply validated dotted patches to the global file or to one account''s sparse `<uid>_settings.json`
+    override. All writes are validated with `core.defaults.validate_runtime_settings` (15s hunt/battle floor, AutoVote cooldown
+    window), backed up, and written atomically. Paths use `pathlib` so the module is OS-agnostic.'
+  constants:
+    BACKUP_KEEP: '10'
+  interface:
+    classes:
+    - name: SettingsError
+      description: Validation / input error; `str(exc)` is safe to show to the user (no secrets).
+      methods:
+      - signature: __init__(self, code, errors)
+    - name: SettingsOps
+      description: Read / patch user-tier settings. `config_dir` and `data_dir` are resolved lazily (test-friendly).
+      methods:
+      - signature: __init__(self, config_dir, data_dir, on_account_saved, on_global_saved)
+      - signature: config_dir(self)
+      - signature: backup_dir(self)
+      - signature: global_path(self)
+      - signature: account_path(self, uid)
+      - signature: raw_global(self)
+      - signature: raw_override(self, uid)
+      - signature: effective_user(self, uid)
+      - signature: has_override(self, uid)
+      - signature: patch_account(self, uid, patch)
+        role: Apply a user-tier dotted patch to one account's override. Returns the written sparse override.
+      - signature: copy_account(self, source_uid, target_uid)
+        role: Copy the source account's effective user-tier settings onto the target as a sparse override.
+      - signature: patch_global(self, patch)
+        role: Apply a user-tier dotted patch to `global_settings.json` (engine tier preserved).
+    functions:
+    - signature: backup_file(path, backup_dir, keep)
+      role: Copy `path` to `backup_dir/<name>.<timestamp>.bak` and keep only the newest `keep` copies.
+    - signature: internal_only_paths()
+      role: Leaf paths that exist in `INTERNAL_DEFAULTS` but not in `USER_DEFAULTS` (engine tier).
+    - signature: pin_internal_tier(payload, stored)
+      role: Return `payload` with engine-tier keys forced back to their `stored` (on-disk) values.  The web UI may only edit
+        the user tier. Anything the browser sends for `advanced_overrides` or an `INTERNAL_DEFAULTS`-only path is discarded
+        and replaced by the current on-disk value (if any).
+  dependencies:
+    internal: []
+    external_roles:
+    - auth
+    - ui_presets
+  references:
+  - label: arc42 Building Block View
+    ref: architecture/arc42.md#05-building-block-view
+- id: web_platform/custom_presets
+  subsystem: Control Plane Platform
+  scale: Medium-Large
+  baseline: Build b421
+  purpose: 'User-owned settings presets for zelda-web. A custom preset is a flat `{dotted.path: value}` patch of user-tier
+    settings, saved under a name with an optional colour and description. Built-in presets (`ui_presets.UI_PRESETS`) cannot
+    be edited directly. Their name and colour can still be changed (kept as an overlay here), and they can be copied into
+    an editable custom preset. What a preset may hold: * Ordinary presets never capture channel / guild / user IDs, webhook
+    settings, tokens, proxies or API keys (`is_private_path`). That keeps a preset portable between accounts. * A personal
+    preset (`keep_ids`, created from a seed in `seed_presets`) also keeps the owner''s channel, guild, quest, giveaway and
+    boss IDs. It never holds a secret or a user ID (`NEVER_PATHS`, `_SECRET_RE`). Storage: `config/custom_presets.json` (local
+    only, gitignored). Every write validates the content first and copies the previous file into `data/config_backups` before
+    it replaces it.'
+  constants:
+    CUSTOM_PREFIX: '''c_'''
+    STORE_VERSION: '2'
+    MAX_PRESETS: '60'
+    MIN_NAME: '2'
+    MAX_NAME: '40'
+    MAX_DESC: '160'
+    MAX_TEXT: '200'
+    MAX_LIST: '64'
+    MAX_NUMBER: '10000000'
+    COLORS: ('teal', 'blue', 'violet', 'pink', 'amber', 'green', 'red', 'slate')
+  interface:
+    classes:
+    - name: CustomPresetError
+      description: Stable error code in `str(exc)`; `path` and `detail` say which setting failed (never a secret).
+      methods:
+      - signature: __init__(self, code, path, detail)
+    - name: CustomPresetStore
+      description: Thread-safe JSON store. `path_fn` and `backup_dir_fn` are resolved lazily so tests can redirect them.
+      methods:
+      - signature: __init__(self, path_fn, backup_dir_fn)
+      - signature: path(self)
+      - signature: ensure_seeds(self)
+      - signature: list_public(self)
+        role: Presets without their patch body (what the browser lists).
+      - signature: get_public(self, preset_id)
+      - signature: get_patch(self, preset_id)
+      - signature: builtin_meta(self, preset_id)
+      - signature: save(self, name, description, icon, patch, source, created_by, pace, ...)
+        role: Create a preset (or overwrite `overwrite_id`). Private paths are dropped; bad values are refused.
+      - signature: update_custom(self, preset_id, name, description, color, patch)
+        role: Change any of name / description / colour / content of one custom preset. `None` means unchanged.
+      - signature: update_builtin(self, preset_id, color)
+        role: Recolour a built-in preset. Its name and settings are fixed; an empty colour clears the colour.
+      - signature: delete(self, preset_id)
+    functions:
+    - signature: is_private_path(path)
+    - signature: path_allowed(path, keep_ids)
+      role: True when `path` may be stored in a preset. `keep_ids` is only for personal presets.
+    - signature: is_custom_id(preset_id)
+    - signature: value_kind(path, default)
+      role: 'How the editor and the validator treat `path`: bool, number, numbers, enum, id, ids, url, list or text.'
+    - signature: clean_patch(patch, keep_ids)
+      role: 'Validate a flat patch strictly: unknown, private or badly typed entries raise `CustomPresetError`.'
+    - signature: snapshot_patch(effective_user_cfg, keep_ids)
+      role: 'Flat `{path: value}` of every user-tier leaf of `effective_user_cfg` that may be stored.'
+    - signature: schema_for(patch)
+      role: 'Editor hints for each path of `patch`: its kind and, for enums, the allowed options.'
+  dependencies:
+    internal: []
+  references:
+  - label: arc42 Building Block View
+    ref: architecture/arc42.md#05-building-block-view
+- id: web_platform/discord_check
+  subsystem: Control Plane Platform
+  scale: Compact
+  baseline: Build b421
+  purpose: Discord token check for the Add-Account wizard (Phase 2). `check_token` calls `GET /users/@me` once and returns
+    only public profile fields (id, username, display name, avatar URL). The token itself is never logged, echoed back, or
+    stored by this module. The HTTP getter is injectable so tests never touch the network.
+  constants:
+    CDN: <str>
+    USER_AGENT: str
+  interface:
+    classes:
+    - name: SlidingWindowLimiter
+      description: 'Small bounded per-key limiter (token checks: default 10 per 5 minutes per web user).'
+      methods:
+      - signature: __init__(self, max_calls, window_seconds, max_keys)
+      - signature: hit(self, key, now)
+        role: Record a call; returns `(allowed, retry_after_seconds)`.
+      - signature: reset(self)
+    functions:
+    - signature: uid_from_token(token)
+      role: Discord user id encoded in the token's first segment (decoded locally, no network).
+    - signature: looks_like_token(token)
+    - signature: avatar_url(user_id, avatar_hash, discriminator)
+    - signature: check_token(token, http_get, proxy_url, timeout)
+      role: 'Return `{"valid": bool, ...}`. On success adds id / username / global_name / avatar_url.'
+  dependencies:
+    internal: []
+  references:
+  - label: arc42 Building Block View
+    ref: architecture/arc42.md#05-building-block-view
+- id: web_platform/log_rotation
+  subsystem: Control Plane Platform
+  scale: Medium
+  baseline: Build b421
+  purpose: Daily rollover and retention for zelda-web session logs. `modules/file_logger.py` pins one session folder per process
+    start, `Logs/<DD_MM_YYYY>/<HHMMSS>/`. A 24/7 run therefore keeps appending to a single `run.log`. This module starts a
+    new session folder at every local midnight in Asia/Saigon (fixed UTC+07:00, Vietnam has no daylight saving) and deletes
+    day folders older than the retention window. It only uses the public session-logger API (`reset_session_logger`, `is_session_logger_initialized`,
+    `get_session_log_dir`) and never edits core files.
+  constants:
+    DEFAULT_RETENTION_DAYS: '14'
+    RETENTION_ENV: '''ZELDA_WEB_LOG_RETENTION_DAYS'''
+  interface:
+    classes:
+    - name: DailyLogRollover
+      description: Background thread that starts a new session log folder at each Asia/Saigon midnight.
+      methods:
+      - signature: __init__(self, logs_root, retention_days, clock)
+      - signature: logs_root(self)
+      - signature: retention_days(self)
+      - signature: prune(self, today)
+        role: Apply the retention window now, protecting the active session folder.
+      - signature: rollover(self, now)
+        role: Start a fresh session folder for the day of `now` and apply retention.  Returns the new session folder, or None
+          when the session logger is not running (standby). Pruning runs in both cases.
+      - signature: start(self)
+        role: Start the rollover thread once. Safe to call repeatedly.
+      - signature: stop(self, timeout)
+    functions:
+    - signature: now_saigon()
+      role: Current time in Asia/Saigon.
+    - signature: midnight_saigon(day)
+      role: Return 00:00:00 of `day` in Asia/Saigon.
+    - signature: seconds_until_next_midnight(now)
+      role: Seconds from `now` until the next Asia/Saigon midnight.
+    - signature: retention_days_from_env(environ)
+      role: Read the retention window in days. `0` keeps everything; bad values fall back to the default.
+    - signature: parse_day_folder(name)
+      role: Parse a `DD_MM_YYYY` folder name, or return None for anything else.
+    - signature: prune_old_day_folders(logs_root, retention_days, today, active_dir)
+      role: Delete `DD_MM_YYYY` folders under `logs_root` that are outside the retention window.  Keeps the newest `retention_days`
+        calendar days, today included. Only direct children named like a day folder are touched, symlinks are skipped, and
+        the folder that holds `active_dir` is never removed. `retention_d
+    - signature: start_daily_rollover()
+      role: Create (once) and start the process-wide daily rollover.
+    - signature: stop_daily_rollover(timeout)
+  dependencies:
+    internal: []
+  references:
+  - label: arc42 Building Block View
+    ref: architecture/arc42.md#05-building-block-view
+- id: web_platform/runtime
+  subsystem: Control Plane Platform
+  scale: Medium-Large
+  baseline: Build b421
+  purpose: Fleet runtime for zelda-web. `FleetManager` owns a dedicated asyncio loop thread that runs the `ZeldaBot` instances,
+    so the Flask/Waitress web layer stays alive no matter what happens to the fleet (0 accounts, standby, stop-all, crashes).
+    It mirrors the start-up sequence of `zelda.py` without modifying it. Bot-core modules are imported lazily so importing
+    this module is cheap and safe in tests.
+  constants:
+    RESTART_EXIT_CODE: '75'
+  interface:
+    classes:
+    - name: FleetManager
+      description: Start / pause / resume / stop the bot fleet while the web server keeps running.
+      methods:
+      - signature: __init__(self, base_dir, bot_factory, accounts_path, start_services)
+      - signature: init_services(self)
+        role: Initialise history DB + session logger (cheap, safe in standby).
+      - signature: request_exit(self, code)
+      - signature: start_all(self, only)
+        role: Idempotently launch every enabled, valid account that is not already running.  `only` limits the launch to those
+          account names (used for the restart auto-resume).
+      - signature: stop_all(self)
+        role: Gracefully stop every bot (Discord clients, HTTP sessions, AutoVote browsers). Web stays up.
+      - signature: stop_account(self, name)
+      - signature: start_account(self, ref)
+        role: Hot-start one account by name or Discord uid (idempotent).
+      - signature: pause_all(self)
+      - signature: resume_bot(bot)
+        role: Resume one bot. Returns `"resumed"` or `"locked"` (config-safety / captcha / ban locks stay).
+      - signature: resume_all(self)
+      - signature: bot_for(self, name)
+        role: Live bot instance launched for account `name` (or None).
+      - signature: is_running(self, name)
+      - signature: snapshot(self)
+      - signature: shutdown(self)
+        role: 'Process shutdown: stop all bots, flush history tracker, stop watchdogs and the fleet loop.'
+    functions:
+    - signature: boot_environment(base_dir)
+      role: 'Shared boot step: configs, dirs, orphan OCR cleanup. Returns a small summary (no secrets).'
+  dependencies:
+    internal: []
+    external_roles:
+    - bootstrap
+  references:
+  - label: arc42 Building Block View
+    ref: architecture/arc42.md#05-building-block-view
+- id: web_platform/security
+  subsystem: Control Plane Platform
+  scale: Medium
+  baseline: Build b421
+  purpose: Internet-facing hardening for zelda-web (Cloudflare Tunnel -> 127.0.0.1:8100). * Security response headers (CSP,
+    frame denial, nosniff, referrer policy, HSTS on HTTPS only). * Same-origin check for state-changing requests (CSRF defence
+    in depth on top of SameSite=Lax). * Bounded SSE stream slots (per user + global) so idle tabs can never starve Waitress
+    threads. * Public URL helpers (`ZELDA_WEB_PUBLIC_URL`) shared by the origin check and captcha links. Pure helpers; :func:`install`
+    wires them into a Flask app without touching bot core code.
+  constants:
+    ALLOWED_ORIGINS_ENV: '''ZELDA_WEB_ALLOWED_ORIGINS'''
+    HSTS_VALUE: '''max-age=15552000'''
+  interface:
+    classes:
+    - name: StreamSlots
+      description: Counting semaphore keyed by user for long-lived SSE responses.
+      methods:
+      - signature: __init__(self, per_user, total)
+      - signature: acquire(self, user_key)
+      - signature: release(self, user_key)
+      - signature: active(self, user_key)
+    functions:
+    - signature: normalize_public_url(value)
+    - signature: public_url()
+    - signature: allowed_hosts(extra)
+    - signature: origin_allowed(origin, referer, request_host, extra_hosts)
+      role: Same-origin test for unsafe methods.  Browsers always send `Origin` on cross-origin POST/PUT/PATCH/DELETE; non-browser
+        clients (CLI, tests) usually send neither header and are allowed (they carry no ambient browser cookies).
+    - signature: install(app, is_https)
+      role: Register the origin check (before_request) and security headers (after_request).
+  dependencies:
+    internal: []
+  references:
+  - label: arc42 Building Block View
+    ref: architecture/arc42.md#05-building-block-view
+- id: web_platform/seed_presets
+  subsystem: Control Plane Platform
+  scale: Medium
+  baseline: Build b421
+  purpose: 'Personal seed presets: created once for the owner, then owned by the user. A seed is an ordinary custom preset.
+    The user can rename, recolour, edit, overwrite or delete it. The store creates each seed at most once (its key is recorded
+    under `seeded` in `custom_presets.json`), so an edited seed is never overwritten and a deleted seed never comes back.
+    Secrets and user IDs never appear in this file. The following keys of the source settings are left out on purpose: `webhook.url`,
+    `webhook.ping_user_id`, `commands.cookie.id`, `cash_transfer.warehouse_user_id`, `commands.curse.targets` and `commands.pray.targets`.
+    Channel, guild, quest, giveaway and boss IDs are kept, because this is one person''s own setup.'
+  interface:
+    classes:
+    - name: SeedPreset
+      description: 'One seed: `key` is recorded once it has been handled; `preset_id` must start with `c_`.'
+      methods:
+      - signature: patch(self)
+    functions:
+    - signature: flatten_leaves(obj, prefix, out)
+      role: 'Return `{dotted.path: leaf}` for every leaf of a nested settings dict (lists are leaves).'
+  dependencies:
+    internal: []
+  references:
+  - label: arc42 Building Block View
+    ref: architecture/arc42.md#05-building-block-view
+- id: web_platform/system_inspector
+  subsystem: Control Plane Platform
+  scale: Medium
+  baseline: Build b421
+  purpose: Read-only System Inspector for zelda-web (Phase 2). * `host_metrics` - CPU / RAM / swap / disk / uptime / process
+    stats via `psutil` (Windows + Linux). * `ocr_status` - whether Pillow + pytesseract + a Tesseract binary are available
+    (no paths leaked). * `proxy_summary` - proxy pool counts only (never hosts or credentials). * `engine_config` - the engine-tier
+    (`INTERNAL_DEFAULTS`) values currently applied, read-only. * `Redactor` - masks Discord tokens, webhook URLs, proxy credentials,
+    API keys and every known secret from `config/` before anything leaves the server. * `build_log_bundle` - in-memory ZIP
+    of redacted logs + status for bug reports. Nothing in this module writes to `config/`.
+  constants:
+    MAX_LOG_FILES: '8'
+  interface:
+    classes:
+    - name: Redactor
+      description: Masks secrets in free text. Known secret strings are replaced exactly, then generic patterns apply.
+      methods:
+      - signature: __init__(self, known_secrets)
+    functions:
+    - signature: collect_known_secrets(config_dir)
+      role: Every secret-looking value from live config files (tokens, proxy creds, captcha keys, webhooks, auth).
+    - signature: host_metrics(base_dir, process_started)
+      role: Cross-platform host + process metrics. Falls back to minimal info if `psutil` is missing.
+    - signature: ocr_status()
+    - signature: proxy_summary()
+    - signature: engine_config(raw_global)
+      role: Engine-tier values in effect (`INTERNAL_DEFAULTS` keys only). Read-only; contains no secrets.
+    - signature: list_log_files(logs_dir, limit)
+    - signature: build_log_bundle(base_dir, status, recent_events, redactor)
+      role: ZIP (in memory) with redacted log tails, recent dashboard events and the status snapshot.
+  dependencies:
+    internal: []
+    external_roles:
+    - zipfile
+  references:
+  - label: arc42 Building Block View
+    ref: architecture/arc42.md#05-building-block-view
+- id: web_platform/ui_presets
+  subsystem: Control Plane Platform
+  scale: Medium
+  baseline: Build b421
+  purpose: 'Basic-mode settings model and one-tap presets for zelda-web (Phase 2). Everything here maps friendly, non-technical
+    choices onto *user-tier* keys of `core.defaults.USER_DEFAULTS` only. Engine/tuning keys (`INTERNAL_DEFAULTS`) are never
+    produced by this module, so Basic mode and presets cannot break the bot core. Patches are flat `{"dotted.path": value}`
+    dicts; `apply_patch` expands them onto a nested config.'
+  constants:
+    PACE_ORDER: ('safe', 'balanced', 'fast')
+  interface:
+    classes:
+    - name: PresetError
+      description: Raised for unknown presets or invalid Basic-mode values (message is a stable error code).
+    functions:
+    - signature: get_path(cfg, path, default)
+    - signature: set_path(cfg, path, value)
+    - signature: apply_patch(cfg, patch)
+      role: Return a deep copy of `cfg` with every dotted `patch` entry applied.
+    - signature: is_user_tier_path(path)
+      role: True when `path` names a leaf that exists in `core.defaults.USER_DEFAULTS`.
+    - signature: assert_user_tier(patch)
+    - signature: list_presets()
+    - signature: preset_patch(preset_id)
+    - signature: quest_channel_patch(channel_id)
+    - signature: basic_view(effective_user_cfg)
+      role: Friendly Basic-mode snapshot. Never includes secrets (webhook URL is reported as set / not set).
+    - signature: basic_patch(changes)
+      role: Translate a (partial) Basic-mode form into a user-tier dotted patch. Unknown keys are ignored.
+  dependencies:
+    internal: []
+  references:
+  - label: arc42 Building Block View
+    ref: architecture/arc42.md#05-building-block-view
+- id: web_platform/web_routes
+  subsystem: Control Plane Platform
+  scale: Medium-Large
+  baseline: Build b421
+  purpose: 'Phase 2 web API (Flask blueprint): presets, Basic mode, Add-Account wizard, bulk control, System tab. The blueprint
+    is created by `create_blueprint(deps)` so it never imports `dashboard.app` (no cycles). `deps` supplies the dashboard''s
+    auth decorator and account / fleet helpers. Security rules enforced here: * every route requires a logged-in user (admin
+    or operator); * raw Discord tokens never leave the server (responses carry masked previews / opaque refs only); * settings
+    writes are limited to the user tier (`web_platform.ui_presets.assert_user_tier`), validated, backed up and written atomically
+    (`web_platform.config_ops`); * the System tab is read-only; the log bundle is redacted.'
+  invariants:
+  - Dependency-injected blueprint factory (`create_blueprint(deps)`) eliminates circular imports with the host web module.
+  - Never returns raw Discord tokens; enforces `assert_user_tier` on settings writes and caps bulk operations at `MAX_BULK
+    = 200`.
+  constants:
+    MAX_BULK: '200'
+  interface:
+    classes:
+    - name: Deps
+    functions:
+    - signature: create_blueprint(deps)
+  dependencies:
+    internal: []
+    external_roles:
+    - config_ops
+    - flask
+  references:
+  - label: OpenAPI 3.2.1 Control Plane Contract
+    ref: architecture/contracts/http/control-plane-openapi.yaml
+  - label: arc42 Building Block View
+    ref: architecture/arc42.md#05-building-block-view

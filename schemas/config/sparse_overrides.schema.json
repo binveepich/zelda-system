@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://zelda-system.example/schemas/config/sparse_overrides.schema.json",
+  "title": "config/<uid>_settings.json (4-Layer Precedence Model)",
+  "description": "Sparse delta override storing ONLY dotted Tier 1 keys differing from global_settings.json. Deleting an override restores global inheritance.",
+  "type": "object",
+  "additionalProperties": true,
+  "x-resolution-precedence": [
+    {
+      "layer": 1,
+      "name": "Internal Core Defaults (Tier 2)",
+      "role": "Non-user-facing protocol constants, timeouts, and backoff envelopes."
+    },
+    {
+      "layer": 2,
+      "name": "Global User Settings (Tier 1)",
+      "role": "config/global_settings.json."
+    },
+    {
+      "layer": 3,
+      "name": "Sparse Per-Account Override",
+      "role": "config/<uid>_settings.json — dotted delta keys only."
+    },
+    {
+      "layer": 4,
+      "name": "Non-Destructive Runtime Preset Overlay",
+      "role": "Applied in memory by core/presets without mutating saved keys."
+    }
+  ],
+  "x-builtin-presets": [
+    "custom",
+    "farm",
+    "eco",
+    "eco_huntbot",
+    "eco_farm_auto",
+    "eco_farm_auto_huntbot"
+  ]
+}

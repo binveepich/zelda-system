@@ -1,0 +1,88 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://zelda-system.example/schemas/config/captcha.schema.json",
+  "title": "config/captcha.toml (logical schema)",
+  "description": "Unified captcha solver preferences and provider key slots. Loaded by utils/captcha_config and updated atomically via /api/captcha/config.",
+  "type": "object",
+  "required": [
+    "solver",
+    "keys"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "solver": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "service": {
+          "type": "string",
+          "enum": [
+            "tiered",
+            "captchaly",
+            "yescaptcha",
+            "nopecha",
+            "anticaptcha"
+          ],
+          "description": "Primary hCaptcha solver selection."
+        },
+        "turnstile_service": {
+          "type": "string",
+          "enum": [
+            "",
+            "captchaly",
+            "yescaptcha",
+            "capsolver"
+          ],
+          "description": "AutoVote Turnstile provider override (empty = auto-tiered)."
+        },
+        "tier_retries": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 3
+        },
+        "turnstile_retries": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 3
+        },
+        "max_captcha_retries": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 5
+        },
+        "image_captcha_max_retries": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 2
+        },
+        "image_captcha_verify_timeout_sec": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 25
+        }
+      }
+    },
+    "keys": {
+      "type": "object",
+      "description": "Secret API keys. Only presence booleans are exposed via the control-plane API.",
+      "additionalProperties": false,
+      "properties": {
+        "captchaly": {
+          "type": "string"
+        },
+        "yescaptcha": {
+          "type": "string"
+        },
+        "nopecha": {
+          "type": "string"
+        },
+        "anticaptcha": {
+          "type": "string"
+        },
+        "capsolver": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

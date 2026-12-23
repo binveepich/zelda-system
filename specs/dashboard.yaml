@@ -1,0 +1,110 @@
+subsystem: dashboard
+baseline: Build b421
+mode: PURE-ARCHITECTURE
+module_count: 3
+modules:
+- id: dashboard/app
+  subsystem: Web Dashboard Host & UI
+  scale: Large (Core Subsystem)
+  baseline: Build b421
+  purpose: Internal web dashboard host & ui component for Zelda System.
+  constants:
+    PRIORITY_HIGH: '1'
+    BLOCK_DURATION: '300'
+    MAX_ATTEMPTS: '5'
+    SSE_MAX_SECONDS: '900.0'
+    FLEET_CASH_COOLDOWN_SECONDS: '20.0'
+  interface:
+    functions:
+    - signature: auth_store()
+    - signature: load_auth_config()
+      role: Return the (migrated) v2 auth document, or None if it cannot be read/created.
+    - signature: login_required(f)
+      role: 'Page-level guard: unauthenticated requests are redirected to /login.'
+    - signature: api_login_required(f)
+      role: 'API guard: unauthenticated requests get a JSON 401.'
+    - signature: admin_required(f)
+      role: Admin-only API guard (401 when anonymous, 403 for operators).
+    - signature: create_wsgi_server(host, port)
+      role: Build a production Waitress WSGI server (fallback to threaded Werkzeug).
+    - signature: run_server(host, port)
+      role: Serve the Flask dashboard via Waitress WSGI.
+    - signature: check_rate_limit(ip)
+    - signature: fail_login(ip)
+    - signature: utils_deep_merge_copy(base, override)
+      role: Deep-merged copy (`override` wins); used to compute the stored config for tier pinning.
+    - signature: protect_large_ints(obj)
+    - signature: home()
+    - signature: login()
+    - signature: logout()
+    - signature: api_health()
+      role: Public liveness probe (no user/account data).
+    - signature: auth_me()
+    - signature: users_collection()
+    - signature: users_item(uid)
+    - signature: users_reset_password(uid)
+    - signature: account_list()
+    - signature: get_bot(account_id)
+    - signature: fleet_overview()
+    - signature: security_fleet()
+      role: Return fleet-wide per-account security telemetry in one consolidated payload.
+    - signature: stats()
+  dependencies:
+    internal:
+    - core.state
+    - modules.webhook_manager
+    - utils.utils
+    - web_platform
+    external_roles:
+    - aiohttp
+    - flask
+    - importlib
+    - werkzeug
+  references:
+  - label: arc42 Building Block View
+    ref: architecture/arc42.md#05-building-block-view
+- id: dashboard/frontend_architecture
+  subsystem: Web Dashboard Frontend
+  baseline: Build b421
+  purpose: Documents the client-side architecture of the Zelda System operator control plane across desktop and mobile viewports
+    (`<= 900px`) without shipping runnable HTML, CSS, or JavaScript assets.
+  details:
+    view_map_logical_modules: |-
+      | Logical View | Responsibility | Primary API / Event Backing |
+      | :--- | :--- | :--- |
+      | **Authentication Gate** | Operator login form, password error surface, session bootstrap | `/login`, `/api/auth/me` |
+      | **Dashboard Overview** | Fleet KPI cards, throughput charts, subsystem status badges, live SSE stream | `/api/fleet/overview`, `/api/stats`, `/api/stream` |
+      | **Accounts Fleet Manager** | Masked account cards, Add-Account wizard, lifecycle actions, bulk actions (`<= 200`) | `/api/accounts/*`, `/api/accounts/bulk` |
+      | **Quest & Checklist Matrix** | Grouped `Quests` / `Daily` / `Weekly` boards and modal-confirmed per-slot manual reroll | `/api/quests/fleet`, `/api/quests/reroll`, `/api/checklist/sweep` |
+      | **Configuration & Sparse Overrides** | Global vs per-account override editor enforcing Tier 1 allowlist and Basic view | `/api/settings`, `/api/settings/meta`, `/api/basic-settings` |
+      | **Preset Editor** | Immutable built-in preset selector (local color only) + editable custom preset CRUD | `/api/ui/presets*`, `/api/ui/custom-presets*` |
+      | **Proxies & Stealth** | Bulk 6-format proxy import, AutoProtocol test matrix, pool assignment, failure pruning | `/api/proxies*` |
+      | **Security & Captcha Shield** | Captcha provider key status (`captcha.toml`), balance probes, WaveShield view, manual solve modal | `/api/security/*`, `/api/captcha/*` |
+      | **History & Analytics** | Historical Cowoncy, hunt/battle volume, and command telemetry charts | `/api/history`, `/api/history/analytics` |
+      | **Users, Backup & System** | RBAC operator management (`admin`), encrypted `.zbak` export, read-only diagnostics, redacted logs | `/api/users*`, `/api/backup/export`, `/api/system/*` |
+    cross_cutting_ui_architecture: |-
+      - **Localization (`i18n`)**: Synchronized English (`en`) and Vietnamese (`vi`) dictionary registries; dynamic text substitution across modals, badges, and validation errors.
+      - **Theming**: Obsidian dark default and light theme token palette anchored on electric sky blue (`#0EA5E9`).
+      - **Responsive Breakpoints**: Dedicated layout adaptation collapsing navigation into a touch-optimized drawer below `900px`.
+      - **Security Posture**: Zero raw Discord tokens, password hashes, proxy passwords, or captcha keys rendered in DOM state; all state mutates through authenticated control-plane endpoints.
+      - **Showcase Assets**: 9 visually audited clean mockup images live in `dashboard/static/assets/`.
+- id: dashboard/health_rules
+  subsystem: Web Dashboard Host & UI
+  scale: Medium
+  baseline: Build b421
+  purpose: Health classification rules (good / warn / bad / unknown) for fleet telemetry.
+  constants:
+    CAPTCHA_FLAG_REASON: str
+    NO_GEM_REASON: str
+    GEM_DORMANT_REASON: str
+  interface:
+    functions:
+    - signature: load_thresholds(path)
+    - signature: evaluate_account_health(entry, cfg, run_age_s)
+      role: Classify an account row into `(health, reasons)` where health is good\
+  dependencies:
+    internal:
+    - core
+  references:
+  - label: arc42 Building Block View
+    ref: architecture/arc42.md#05-building-block-view

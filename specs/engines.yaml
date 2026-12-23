@@ -1,0 +1,221 @@
+subsystem: engines
+baseline: Build b421
+mode: PURE-ARCHITECTURE
+module_count: 6
+modules:
+- id: component_v2_zelda/interactions
+  subsystem: Component V2 Adapter
+  scale: Medium
+  baseline: Build b421
+  purpose: Internal component v2 adapter component for Zelda System.
+  interface:
+    classes:
+    - name: InteractionManager
+      methods:
+      - signature: __init__(self, bot)
+      - signature: async click_button(self, custom_id, message, guild_id, return_detail)
+      - signature: async click_button_raw(self, custom_id, message_id, channel_id, author_id, guild_id, flags, return_detail,
+          ...)
+    functions:
+    - signature: generate_nonce()
+      role: Return a Discord-compatible snowflake nonce string for interaction requests.
+    - signature: setup_interactions(bot)
+  dependencies:
+    internal: []
+    external_roles:
+    - aiohttp
+    - uuid
+  references:
+  - label: arc42 Building Block View
+    ref: architecture/arc42.md#05-building-block-view
+- id: component_v2_zelda/parser
+  subsystem: Component V2 Adapter
+  scale: Medium
+  baseline: Build b421
+  purpose: Internal component v2 adapter component for Zelda System.
+  interface:
+    classes:
+    - name: V2Component
+      methods:
+      - signature: __init__(self, data)
+    functions:
+    - signature: cache_raw_components(message_id, components, owner)
+      role: Cache raw Discord Gateway Components V2 payloads in a strictly bounded LRU dict.
+    - signature: get_raw_components(message, owner)
+      role: Retrieve raw Components V2 data from message attributes or bounded Gateway caches.
+    - signature: walker(components_data)
+      role: Recursively walk all Components V2 node types and return flat list.
+    - signature: parse_v2_message(msg_data)
+      role: Parse a raw message dict and return flat list of V2Component.
+    - signature: get_flattened_text(components)
+      role: Return all readable text from text_display and section nodes, plus button labels.
+    - signature: get_buttons(components, include_disabled)
+      role: Return list of button V2Components. By default only enabled buttons.
+    - signature: get_button_by_custom_id(components, custom_id, include_disabled)
+      role: Find a specific button by custom_id. Returns None if not found or disabled.
+    - signature: find_boss_fight_button(components, include_disabled)
+      role: Strictly select the OwO Guild Boss Fight! button, never inspect/leaderboard/cancel.
+    - signature: find_boss_confirm_button(components)
+      role: Strictly select the clickable confirmation button on OwO's extra-ticket prompt.
+    - signature: has_v2_components(raw_components)
+      role: Return True if raw gateway components contain Components V2 node types (>= 9).
+    - signature: get_boss_battle_id(components)
+  dependencies:
+    internal: []
+  references:
+  - label: arc42 Building Block View
+    ref: architecture/arc42.md#05-building-block-view
+- id: zelda_ascii/zelda_ascii
+  subsystem: Terminal Banner Renderer
+  scale: Compact
+  baseline: Build b421
+  purpose: Zelda System — CLI ASCII Banner Renderer
+  constants:
+    BRAND: '''ZELDA SYSTEM'''
+    BUILD_LABEL: '''Build b411'''
+    NOISE: <str>
+  interface:
+    functions:
+    - signature: decode_frame(logo_lines, progress)
+    - signature: glitch_frame(logo_lines)
+    - signature: show_banner(banner_type, animate)
+  dependencies:
+    internal: []
+    external_roles:
+    - rich
+  references:
+  - label: arc42 Building Block View
+    ref: architecture/arc42.md#05-building-block-view
+- id: zelda_engines/quest_engine
+  subsystem: High-Level Engines
+  scale: Large (Core Subsystem)
+  baseline: Build b421
+  purpose: 'Non-blocking Quest & Checklist automation engine inspired by kranus-enhanced: - Canonical phrase normalization
+    & delay-ranked task prioritization - Non-blocking execution (never stalls grinding.py when an alt/cooldown is unavailable)
+    - Safe stuck/unknown quest auto-reroll (only when no completed row awaits claim) - Automated pending checklist action
+    runner (daily, cookie, quest claim, hunt/battle nudges)'
+  constants:
+    STUCK_REROLL_HOURS: '6.0'
+  interface:
+    classes:
+    - name: QuestProgressTracker
+      description: Track per-quest progress timestamps to identify stuck quests for safe rerolling.
+      methods:
+      - signature: __init__(self)
+      - signature: update(self, quests, now)
+      - signature: stuck_seconds(self, quest, now)
+    - name: ZeldaQuestEngine
+      methods:
+      - signature: __init__(self, bot)
+      - signature: classify_task_id(cls, description)
+        role: Return canonical task ID for a quest description, or None when unrecognized.
+      - signature: note_quest_claim(self, ts)
+      - signature: get_reroll_status(self, owo_day)
+        role: Return structured per-account reroll status for auto/manual gates.
+      - signature: schedule_post_reroll_resweep(self, delay_seconds)
+        role: Schedule a one-shot delayed `owo quest` re-sweep to verify a reroll.
+      - signature: async request_slot_reroll(self, slot, force, resweep_delay)
+        role: Validate, enqueue `owo quest rr <slot>`, and schedule verification sweep.
+      - signature: verify_pending_reroll(self, new_quests)
+        role: Check whether the previous `owo quest rr` removed the intended row.
+      - signature: start(self)
+      - signature: async run_solver_tick(self, now)
+        role: Execute one non-blocking Checklist + Quest evaluation pass.
+      - signature: async execute_pending_checklist(self, checklist_state, now)
+        role: Execute doable pending OwO checklist items non-blockingly.
+      - signature: is_alt_quest(self, desc)
+    functions:
+    - signature: normalize_task_text(text)
+      role: Clean markdown, custom emojis, and leading row numbers from quest/checklist text.
+    - signature: classify_quest_task(description)
+      role: Classify an OwO quest or checklist description into structured task metadata.
+    - signature: pick_reroll_slot(quests, tracker, now, stuck_hours)
+      role: 'Return 1-based slot to reroll on the Quests board, or None.  Safety rule (from kranus-enhanced): never reroll
+        while any quest is completed/unclaimed, because claiming shifts row positions on OwO''s board.'
+  dependencies:
+    internal:
+    - core
+    - core.defaults
+    - core.state
+    - utils.quest_ocr
+  references:
+  - label: arc42 Building Block View
+    ref: architecture/arc42.md#05-building-block-view
+- id: zelda_engines/setup_engine
+  subsystem: High-Level Engines
+  scale: Medium-Large
+  baseline: Build b421
+  purpose: Internal high-level engines component for Zelda System.
+  constants:
+    REQUIRED_VERSION_SUFFIX: '''+g20ae80b3'''
+  interface:
+    classes:
+    - name: ZeldaSetupEngine
+      methods:
+      - signature: __init__(self)
+      - signature: check_python(self)
+      - signature: check_git(self)
+      - signature: install_git(self)
+      - signature: ensure_directories(self)
+      - signature: ensure_config_files(self)
+      - signature: run_bootstrap(self)
+      - signature: verify_imports(self)
+      - signature: run_full_setup(self, force_bootstrap)
+      - signature: ensure_tesseract(self)
+        role: 'Install Tesseract into third_party/tesseract (Windows only). Never fatal: OCR is optional.'
+      - signature: environment_healthy(self)
+      - signature: load_accounts(self)
+      - signature: save_accounts(self, accounts)
+      - signature: load_proxies(self)
+      - signature: save_proxies(self, proxies)
+      - signature: remove_proxy(self, proxy_id)
+      - signature: async verify_token(self, token, channel_ids, proxy_url, proxy_auth)
+      - signature: parse_proxy_line(self, line)
+      - signature: bulk_import_proxies(self, text)
+      - signature: async test_proxy(self, proxy)
+  dependencies:
+    internal:
+    - core.state
+    - modules.file_logger
+    - utils
+    - utils.platform
+    external_roles:
+    - importlib
+  references:
+  - label: arc42 Building Block View
+    ref: architecture/arc42.md#05-building-block-view
+- id: zelda_engines/tesseract_installer
+  subsystem: High-Level Engines
+  scale: Medium
+  baseline: Build b421
+  purpose: 'True-portable Tesseract OCR placement into `<repo_root>/third_party/tesseract/`. No installer is ever executed:
+    no UAC/admin prompt, no Registry writes, and no chance of the Flow (Windows): 1. Download the official UB-Mannheim setup
+    `.exe` into a temp dir (it is only READ as an archive). 2. Extract it with a 7-Zip that understands NSIS. `7zr.exe` alone
+    cannot open NSIS (verified), so when no suitable `7z.exe` is on PATH / in Program Files we download the official `7zr.exe`
+    (7z-format only), use it to unpack the official 7-Zip package (`7z*-x64.exe` is a plain 7z-format SFX that is also only
+    unpacked, never run) and obtain `7z.exe` + `7z.dll`, which do read NSIS. 3. Strip NSIS leftovers, make sure `tessdata/eng.traineddata`
+    exists (download from tessdata_fast if not). 4. Delete every temp file in `finally` and validate: exe exists, eng.traineddata
+    > 1 MB, `--version` == 0. Usage: python -B -m zelda_engines.tesseract_installer [--from-dir <existing install dir>]'
+  constants:
+    TESSERACT_VERSION: '''5.4.0.20240606'''
+    VERSION_TIMEOUT: '30'
+    EXTRACT_TIMEOUT: '600'
+    JUNK_NAMES: ('$PLUGINSDIR', '$R0', 'doc', 'Uninstall.exe', 'tesseract-uninstall.exe', 'winpath.exe')
+  interface:
+    classes:
+    - name: TesseractInstallError
+      description: Raised with an actionable message when portable placement fails.
+    functions:
+    - signature: default_target_dir()
+    - signature: validate_install(target_dir)
+      role: Return `(ok, reason)`; ok only if exe + eng.traineddata exist and `--version` exits 0.
+    - signature: install_portable(target_dir, downloader, extractor, find_7z)
+      role: Extract Tesseract into `target_dir` (default `third_party/tesseract`); return the version line.
+    - signature: install_from_directory(source_dir, target_dir)
+      role: 'Offline alternative: copy an existing, complete Tesseract install into the target folder.'
+    - signature: main(argv)
+  dependencies:
+    internal: []
+  references:
+  - label: arc42 Building Block View
+    ref: architecture/arc42.md#05-building-block-view
