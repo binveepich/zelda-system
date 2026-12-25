@@ -8,7 +8,8 @@ modules:
   subsystem: Web Dashboard Host & UI
   scale: Large (Core Subsystem)
   baseline: Build b421
-  purpose: Internal web dashboard host & ui component for Zelda System.
+  purpose: 'Flask host of the web control plane: serves the bilingual pages, the core REST routes and the SSE stream, and
+    registers the injected feature blueprint. It reads fleet state through adapters and never blocks an account event loop.'
   constants:
     PRIORITY_HIGH: '1'
     BLOCK_DURATION: '300'
@@ -79,7 +80,7 @@ modules:
       | **Quest & Checklist Matrix** | Grouped `Quests` / `Daily` / `Weekly` boards and modal-confirmed per-slot manual reroll | `/api/quests/fleet`, `/api/quests/reroll`, `/api/checklist/sweep` |
       | **Configuration & Sparse Overrides** | Global vs per-account override editor enforcing Tier 1 allowlist and Basic view | `/api/settings`, `/api/settings/meta`, `/api/basic-settings` |
       | **Preset Editor** | Immutable built-in preset selector (local color only) + editable custom preset CRUD | `/api/ui/presets*`, `/api/ui/custom-presets*` |
-      | **Proxies & Stealth** | Bulk 6-format proxy import, AutoProtocol test matrix, pool assignment, failure pruning | `/api/proxies*` |
+      | **Proxies & Stealth** | Proxy import, health test and one-proxy-per-account assignment | `/api/proxies*` |
       | **Security & Captcha Shield** | Captcha provider key status (`captcha.toml`), balance probes, WaveShield view, manual solve modal | `/api/security/*`, `/api/captcha/*` |
       | **History & Analytics** | Historical Cowoncy, hunt/battle volume, and command telemetry charts | `/api/history`, `/api/history/analytics` |
       | **Users, Backup & System** | RBAC operator management (`admin`), encrypted `.zbak` export, read-only diagnostics, redacted logs | `/api/users*`, `/api/backup/export`, `/api/system/*` |
@@ -88,7 +89,7 @@ modules:
       - **Theming**: Obsidian dark default and light theme token palette anchored on electric sky blue (`#0EA5E9`).
       - **Responsive Breakpoints**: Dedicated layout adaptation collapsing navigation into a touch-optimized drawer below `900px`.
       - **Security Posture**: Zero raw Discord tokens, password hashes, proxy passwords, or captcha keys rendered in DOM state; all state mutates through authenticated control-plane endpoints.
-      - **Showcase Assets**: 9 visually audited clean mockup images live in `dashboard/static/assets/`.
+      - **Showcase Assets**: Visually audited mockup images live in `dashboard/static/assets/`.
 - id: dashboard/health_rules
   subsystem: Web Dashboard Host & UI
   scale: Medium

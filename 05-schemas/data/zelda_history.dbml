@@ -1,4 +1,4 @@
-// Zelda System — SQLite WAL History & Ledger Data Model (DBML)
+// Zelda System — SQLite WAL History Data Model (DBML)
 // Baseline: Build b421
 // Storage engine: SQLite 3 (PRAGMA journal_mode=WAL, synchronous=NORMAL, busy_timeout=10000)
 // Writer concurrency: Single dedicated BatchedSQLiteWorker (BATCH_LIMIT = 200, per-op SAVEPOINT)
@@ -6,7 +6,7 @@
 
 Project zelda_history {
   database_type: 'SQLite'
-  Note: 'Per-host historical telemetry, vote state, giveaway deduplication, and daily Cowoncy transfer ledger.'
+  Note: 'Per-host historical telemetry and giveaway deduplication.'
 }
 
 Table sessions {
@@ -41,19 +41,6 @@ Table command_logs {
   Note: 'Redacted operational log entries persisted for dashboard review.'
 }
 
-Table topgg_votes {
-  user_id text [pk]
-  session_token text [note: 'Sensitive runtime field; excluded from exports and logs.']
-  cookies_json text [note: 'Sensitive runtime cookie jar; excluded from exports and logs.']
-  session_expires_at real [default: 0]
-  last_vote_at real [default: 0]
-  next_vote_at real [default: 0]
-  retry_after real [default: 0]
-  total_votes integer [default: 0]
-
-  Note: 'Per-account Top.gg AutoVote state and exponential backoff schedule.'
-}
-
 Table joined_giveaways {
   user_id text [not null]
   message_id text [not null]
@@ -66,43 +53,6 @@ Table joined_giveaways {
   Note: 'Deduplicates giveaway join attempts per account and Discord message ID.'
 }
 
-Table money_transfers {
-  id integer [pk, increment]
-  owo_day text [not null, note: 'YYYY-MM-DD in America/Los_Angeles']
-  sender_uid text [not null]
-  receiver_uid text [not null]
-  amount integer [not null, default: 0]
-  state text [not null, default: 'planned', note: 'planned | confirmed | failed']
-  confirmed_amount integer [default: 0]
-  message_id text
-  error_reason text
-  created_at real [not null]
-  updated_at real [not null]
-
-  indexes {
-    (owo_day, sender_uid) [unique, name: 'uq_money_transfer_sender_day']
-  }
-
-  Note: 'Idempotent warehouse transfer ledger: at most one transfer row per sender per OwO Pacific day.'
-}
-
-Table money_receiver_state {
-  owo_day text [not null, note: 'YYYY-MM-DD in America/Los_Angeles']
-  receiver_uid text [not null]
-  confirmed_total integer [not null, default: 0]
-  fail_streak integer [not null, default: 0]
-  suspended integer [not null, default: 0, note: 'Set to 1 when fail_streak >= DEAD_AFTER_FAILURES (2)']
-  updated_at real [not null]
-
-  indexes {
-    (owo_day, receiver_uid) [pk]
-  }
-
-  Note: 'Tracks daily confirmed Cowoncy received and circuit-breaker state for each warehouse account.'
-}
-
-Ref: money_transfers.(owo_day, receiver_uid) > money_receiver_state.(owo_day, receiver_uid)
-
 TableGroup telemetry {
   sessions
   cash_history
@@ -110,11 +60,5 @@ TableGroup telemetry {
 }
 
 TableGroup automation_state {
-  topgg_votes
   joined_giveaways
-}
-
-TableGroup money_ledger {
-  money_transfers
-  money_receiver_state
 }

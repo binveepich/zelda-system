@@ -1,0 +1,15 @@
+%%{init: {'securityLevel': 'strict'}}%%
+sequenceDiagram
+    actor OP as Operator
+    participant UI as Control Plane
+    participant REM as Vote Reminder (optional)
+    participant PAGE as Vote Page (operator's own browser)
+
+    REM->>UI: Vote is due for account A
+    UI-->>OP: Show reminder
+    OP->>PAGE: Open the page and sign in by hand
+    OP->>PAGE: Press Vote and wait for the confirmation
+    OP->>UI: Mark account A as voted
+    UI->>REM: Store the time
+    REM->>REM: Plan the next reminder
+    Note over REM,PAGE: The system never opens the page or votes by itself.

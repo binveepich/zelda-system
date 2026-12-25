@@ -2,26 +2,31 @@ project: Zelda System
 baseline: Build b421
 mode: PURE-ARCHITECTURE
 gate: 3-NO (0 executable code, 0 hidden execution surfaces, 0 secrets/runbooks)
-total_module_specs: 118
+total_module_specs: 108
 ai_reading_order:
+- AGENTS.md
+- 06-rebuild/build-plan.yaml
 - 01-overview/architecture-arc42.md
 - 01-overview/requirements.md
 - 01-overview/decisions.md
 - 01-overview/glossary.yaml
 - 02-diagrams/01-system-context.mmd
 - 03-modules/manifest.yaml
+- 06-rebuild/behaviors.yaml
 - 04-contracts/http/control-plane-openapi.yaml
 - 04-contracts/events/zelda-events-asyncapi.yaml
 - 05-schemas/config/global_settings.schema.json
 - 05-schemas/data/zelda_history.dbml
+- 06-rebuild/extension-points.yaml
 layers:
   01-overview: arc42 blueprint, ISO 29148 requirements, MADR 4.0.0 ADRs, ubiquitous glossary
   02-diagrams: 10 Mermaid strict diagrams (context, components, state machines, sequence, ER)
-  03-modules: 118 module blueprints split across 6 logical domains / 13 focused YAML files
+  03-modules: 108 module blueprints split across 6 logical domains / 13 focused YAML files
   04-contracts: OpenAPI 3.2.1 HTTP/SSE, AsyncAPI 3.0.0 events, ONNX CPU inference contract
   05-schemas: 6 JSON Schema Draft 2020-12 configs, DBML relational schema, ZBAK1 & runtime store specs
+  06-rebuild: Phased build plan, per-module behaviour with acceptance criteria, optional extension points
 domains:
-- domain: bootstrap
+- domain: bootstrap/entrypoints
   file: 03-modules/bootstrap/entrypoints.yaml
   summary: Process entrypoints, wave startup, standby boot, CLI setup & platform launchers.
   module_count: 6
@@ -46,8 +51,8 @@ domains:
   - core/global_rate_limiter
 - domain: core/coordinators-and-eco
   file: 03-modules/core/coordinators-and-eco.yaml
-  summary: Fleet coordinators (boss, quest, reroll, battle_friend, group_chat), eco automation, quotas & money ledger.
-  module_count: 13
+  summary: Fleet coordinators (boss, quest, reroll, battle_friend, group_chat), eco automation, drop quotas & hunt counter.
+  module_count: 11
   modules:
   - core/battle_friend
   - core/boss_coordinator
@@ -57,11 +62,9 @@ domains:
   - core/gem_dormancy
   - core/group_chat
   - core/hunt_counter
-  - core/money_flow
   - core/quest_coordinator
   - core/quest_done
   - core/quest_reroll
-  - core/vote_timing
 - domain: core/safety-and-recovery
   file: 03-modules/core/safety-and-recovery.yaml
   summary: WaveShield, captcha stats/retry, loop & memory watchdogs, reconnect pacing, sleep & clean exit-75 cycling.
@@ -110,10 +113,9 @@ domains:
   - cogs/weapon
 - domain: features/control-and-security
   file: 03-modules/features/control-and-security.yaml
-  summary: Security handling, response dispatch, cooldowns, AutoVote, channel rotation, reactions & control cogs.
-  module_count: 9
+  summary: Security handling, response dispatch, cooldowns, channel rotation, reactions & control cogs.
+  module_count: 8
   modules:
-  - cogs/auto_vote
   - cogs/channelswitch
   - cogs/control
   - cogs/cooldown_manager
@@ -136,36 +138,31 @@ domains:
   - modules/services/captchaly
   - modules/services/nopecha
   - modules/services/yescaptcha
-- domain: integrations/discord-and-topgg
-  file: 03-modules/integrations/discord-and-topgg.yaml
-  summary: Component V2 parser/interactions, Top.gg HTTP & browser voters, Sky-Blue webhooks & humanization.
-  module_count: 7
+- domain: integrations/discord-and-webhooks
+  file: 03-modules/integrations/discord-and-webhooks.yaml
+  summary: Component V2 parser/interactions, Sky-Blue webhooks, message identity & human simulation.
+  module_count: 5
   modules:
   - modules/identity
-  - modules/topgg_browser_voter
-  - modules/topgg_client
   - modules/webhook_manager
   - modules/zelda_human
   - component_v2_zelda/interactions
   - component_v2_zelda/parser
-- domain: integrations/ocr-and-logging
-  file: 03-modules/integrations/ocr-and-logging.yaml
-  summary: 2-pass quest OCR pipeline, quest/setup engines, portable OCR installer, ASCII banner & structured file logging.
-  module_count: 9
+- domain: integrations/engines-and-logging
+  file: 03-modules/integrations/engines-and-logging.yaml
+  summary: Quest/checklist engine, quest phrase classification, setup engine, ASCII banner & structured file logging.
+  module_count: 6
   modules:
   - modules/file_logger
   - modules/zelda_logs
-  - utils/quest_ocr/get_quest_details
-  - utils/quest_ocr/local_ocr
-  - utils/quest_ocr/quest_types
+  - utils/quest_types
   - zelda_engines/quest_engine
   - zelda_engines/setup_engine
-  - zelda_engines/tesseract_installer
   - zelda_ascii/zelda_ascii
 - domain: infrastructure/utilities
   file: 03-modules/infrastructure/utilities.yaml
   summary: Atomic I/O, 6-format proxy pool manager, batched SQLite WAL history tracker, config migration & shared helpers.
-  module_count: 10
+  module_count: 9
   modules:
   - utils/atomic_io
   - utils/blackjack_agent
@@ -176,11 +173,10 @@ domains:
   - utils/platform
   - utils/proxy_manager
   - utils/utils
-  - utils/vote_pacer
 - domain: control-plane/web-platform
   file: 03-modules/control-plane/web-platform.yaml
   summary: RBAC auth v2, blueprint DI, config operations, presets, bulk fleet controls, backup jobs & log rotation.
-  module_count: 14
+  module_count: 13
   modules:
   - web_platform/auth
   - web_platform/backup_job
@@ -192,7 +188,6 @@ domains:
   - web_platform/log_rotation
   - web_platform/runtime
   - web_platform/security
-  - web_platform/seed_presets
   - web_platform/system_inspector
   - web_platform/ui_presets
   - web_platform/web_routes

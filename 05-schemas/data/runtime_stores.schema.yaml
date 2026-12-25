@@ -12,16 +12,15 @@ configuration_stores:
 - file: captcha.toml
   format: TOML
   sensitivity: secret
-  keys: '[solver] service/turnstile_service/retries/timeouts; [keys] captchaly/yescaptcha/nopecha/anticaptcha/capsolver'
+  keys: '[solver] service/retries/timeouts; [keys] captchaly/yescaptcha/nopecha/anticaptcha'
 - file: proxies.txt
   format: Line-delimited Text
   sensitivity: secret
-  keys: 6 supported formats; AutoProtocol probe socks5 -> http -> socks4
+  keys: One `scheme://host:port` entry per line, with optional user name and password, `#` comments
 - file: global_settings.json
   format: JSON (Tier 1)
   sensitivity: personal
-  keys: core, multi_account, stealth, security, webhook, auto_vote, reactionBot, level_grind, utilities, gambling, eco_automation,
-    commands
+  keys: core, multi_account, stealth, security, webhook, reactionBot, level_grind, utilities, gambling, eco_automation, commands
 - file: <uid>_settings.json
   format: JSON (Sparse Override)
   sensitivity: personal
@@ -39,7 +38,7 @@ runtime_state_stores:
 - file: proxy_state.json
   format: JSON
   retention: Persistent runtime state
-  purpose: Decoupled health metrics, latency, failure streaks, and resolved AutoProtocol per proxy entry.
+  purpose: Last health check result and latency per proxy entry.
 - file: eco_state.json
   format: JSON
   retention: Persistent; atomic writer thread
@@ -59,7 +58,7 @@ runtime_state_stores:
 - file: webhook_templates.json
   format: JSON
   retention: Static defaults + optional override
-  purpose: Title/description/footer templates for system_startup and 7 event types.
+  purpose: Title/description/footer templates for system_startup and 6 event types.
 - file: battle_species.json / battle_weapons.json
   format: JSON
   retention: Static reference data
@@ -68,10 +67,6 @@ runtime_state_stores:
   format: JSON
   retention: Rolling backups
   purpose: Timestamped snapshots created automatically before mutating configs via control plane.
-- file: ocr_staging/
-  format: PNG (Ephemeral)
-  retention: Deleted immediately after parsing
-  purpose: Temporary downloaded quest/checklist cards processed by 2-pass OCR.
 binary_envelope_zbak1:
   magic: ZBAK1
   kdf: PBKDF2-HMAC-SHA256

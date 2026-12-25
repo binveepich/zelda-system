@@ -366,8 +366,8 @@ modules:
   - Transitions `idle -> armed -> resting -> restarted` and terminates with intentional exit code **`75`**.
   - Calls `standby.persist_for_restart()` first so flagged (`captcha`, `banned`, `fatal`) accounts are excluded from automatic
     restart.
-  - Closes AutoVote clients, bot HTTP/gateway sessions, stops `BatchedSQLiteWorker`, checkpoints SQLite WAL (`TRUNCATE`),
-    and flushes all debounced writers before exiting.
+  - Closes bot HTTP/gateway sessions, stops `BatchedSQLiteWorker`, checkpoints SQLite WAL (`TRUNCATE`), and flushes all debounced
+    writers before exiting.
   constants:
     RESTART_EXIT_CODE: '75'
     TICK_SECONDS: '1.0'

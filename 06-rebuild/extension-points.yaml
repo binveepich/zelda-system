@@ -1,0 +1,36 @@
+baseline: Build b421
+purpose: Optional parts. The system is complete without them; leave them out unless someone asks for them.
+extensions:
+- id: board_image_reader
+  problem: Some accounts receive quest and checklist boards only as an image.
+  default_without_it: The tab is marked unreadable. No claim and no reroll happen on it, and the operator gets one notice per OwO day.
+  interface:
+    input: image bytes, tab name (quests, daily or weekly)
+    output: 'list of rows {slot, description, current, total, reward, complete}, or unreadable'
+  rules:
+  - Runs outside the account event loop.
+  - Any row that is not certain makes the whole board unreadable.
+  - Images are fetched through the account's own proxy and are not kept.
+- id: vote_reminder
+  problem: OwO rewards a vote on its bot-listing page, and the daily checklist may contain a vote row.
+  default_without_it: The checklist row stays open and is ignored by the quest engine.
+  flow:
+  - The system shows a reminder in the control plane when the vote of an account is due.
+  - The operator opens the vote page in their own browser and signs in to that account.
+  - The operator presses Vote and waits for the confirmation on the page.
+  - The operator marks the account as voted in the control plane.
+  - The system stores the time and shows the next reminder when the page allows another vote.
+  - The next checklist sweep claims the vote row if OwO shows it as finished.
+  rules:
+  - A person votes. The system never opens the page, signs in or votes.
+  - The reminder stores only the account id and the time of the last vote.
+- id: captcha_provider
+  problem: A new captcha service should be usable without changes elsewhere.
+  default_without_it: The four providers in 03-modules/integrations/captcha-solvers.yaml are used.
+  interface:
+    input: challenge data and time limit
+    output: solution, or one of the errors auth, network, no_credits, unsolved
+    extra: balance query
+  rules:
+  - Never receives a Discord token.
+  - no_credits and auth skip the provider for this challenge; network allows a retry.

@@ -12,19 +12,17 @@ flowchart TB
         COORDS["Process Coordinators\n(Boss, Quest, WaveShield, ReconnectGov)"]
         ECO["Eco / DropQuota / GemDormancy\n& HuntCounter"]
         CYCLE["Standby & SessionCycle\n(Exit 75 + resume_accounts)"]
-        MFLOW["MoneyFlow Planner\n(Lv 1-99 Limits)"]
         RATE["GlobalRateLimiter\n(3.0 req/s)"]
     end
 
     subgraph FEAT["Feature Cogs & Adapters"]
-        COGS["25 Domain Cogs\n(Hunt, Battle, HuntBot, Quest, Boss, Shop, Weapon, ...)"]
+        COGS["24 Domain Cogs\n(Hunt, Battle, HuntBot, Quest, Boss, Shop, Weapon, ...)"]
         V2["Component V2 Adapter\n(Parser + Nonce Clicks)"]
-        OCR["Hybrid Quest Engine\n(v2_text + 2-Pass OCR)"]
+        QST["Quest Engine\n(Component V2 text)"]
     end
 
     subgraph INTEG["External Integrations (modules/)"]
         CAP["Local ONNX Session\n+ Tiered Web Solver"]
-        VOTE["AutoVote Backends\n(HTTP / Headless Browser)"]
         HOOKS["WebhookSender Worker\n(Priority Lanes + Redaction)"]
         LOG["Rotating Session Logger"]
     end
@@ -32,7 +30,7 @@ flowchart TB
     subgraph DATA["Persistence (utils/)"]
         SQL["BatchedSQLiteWorker\n(SQLite WAL, <= 200 ops/batch)"]
         ATOM["Atomic File Store\n(Configs, Sparse Overrides, JSON States)"]
-        PXY["Proxy Manager\n(6 Formats + AutoProtocol)"]
+        PXY["Proxy Manager\n(One proxy per account, fail closed)"]
     end
 
     BP --> AUTH
@@ -42,12 +40,10 @@ flowchart TB
     SSE --> BOT
     BOT --> COGS
     COGS --> V2
-    COGS --> OCR
+    COGS --> QST
     COGS --> COORDS
     COGS --> ECO
-    COGS --> MFLOW
     COGS --> CAP
-    COGS --> VOTE
     COGS --> HOOKS
     HOOKS --> RATE
     CYCLE --> BOT

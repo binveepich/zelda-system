@@ -25,22 +25,7 @@
           ],
           "description": "Primary hCaptcha solver selection."
         },
-        "turnstile_service": {
-          "type": "string",
-          "enum": [
-            "",
-            "captchaly",
-            "yescaptcha",
-            "capsolver"
-          ],
-          "description": "AutoVote Turnstile provider override (empty = auto-tiered)."
-        },
         "tier_retries": {
-          "type": "integer",
-          "minimum": 0,
-          "default": 3
-        },
-        "turnstile_retries": {
           "type": "integer",
           "minimum": 0,
           "default": 3
@@ -77,9 +62,6 @@
           "type": "string"
         },
         "anticaptcha": {
-          "type": "string"
-        },
-        "capsolver": {
           "type": "string"
         }
       }

@@ -8,7 +8,8 @@ modules:
   subsystem: Core Orchestration Layer
   scale: Large (Core Subsystem)
   baseline: Build b421
-  purpose: Internal core orchestration layer component for Zelda System.
+  purpose: Per-account runtime. Owns one Discord gateway client, the command scheduler, the priority send queue, the set of
+    pause owners and the response gate. Every automated command leaves the account through this module.
   interface:
     classes:
     - name: ZeldaBot
@@ -35,8 +36,6 @@ modules:
       - signature: is_watched_channel(self, channel_id)
       - signature: async send_message(self, content, skip_typing, priority, target_channel_id, bypass_pause)
       - signature: stats(self)
-      - signature: get_autovote_telemetry(self)
-        role: Return structured live AutoVote telemetry for Dashboard and webhook snapshots.
       - signature: get_telemetry_snapshot(self)
         role: 'Collect rich per-account state telemetry for webhook account_summary embeds. Returns dict with keys: username,
           state, uptime_hhmm, stats, gems_status, quest_summary, huntbot_summary, inventory.'
@@ -75,7 +74,8 @@ modules:
   subsystem: Core Orchestration Layer
   scale: Medium-Large
   baseline: Build b421
-  purpose: Internal core orchestration layer component for Zelda System.
+  purpose: 'Process-wide in-memory state: per-account statistics, live bot registry, dashboard event ring and debounced atomic
+    JSON persistence.'
   constants:
     STATS_DEBOUNCE_SECONDS: '1.5'
     MAX_ACCOUNT_LOGS: '250'
@@ -122,9 +122,6 @@ modules:
   constants:
     MIN_GRIND_COOLDOWN_SECONDS: '15.0'
     GRIND_COOLDOWN_COMMANDS: ('hunt', 'battle')
-    AUTO_VOTE_MIN_COOLDOWN_HOURS: '12.0'
-    AUTO_VOTE_MAX_COOLDOWN_HOURS: '24.0'
-    AUTO_VOTE_DEFAULT_COOLDOWN_HOURS: '12.0'
   interface:
     functions:
     - signature: deep_merge_inplace(base, override)
@@ -167,9 +164,9 @@ modules:
       role: 'Resolve engineering/tuning parameter. Priority:  1. `cfg["advanced_overrides"][key]` (explicit user override)
         2. `config/captcha.toml` `[solver]` (for captcha solver retry/timeout keys when file exists) 3. Nested path in cfg
         (e.g., core.monitor_bot_id, multi_account.wave_size, security.captcha_solve'
-    - signature: get_api_keys(cfg, prefer_auto_vote, captcha_toml_path)
-      role: 'Return unified captcha/turnstile API keys.  Priority: 1. `config/captcha.toml` `[keys]` (single source of truth
-        when non-empty) 2. Legacy JSON dict keys under `security.captcha_solver` / `auto_vote` (backward compat & unit tests)'
+    - signature: get_api_keys(cfg, captcha_toml_path)
+      role: 'Return unified captcha provider keys.  Priority: 1. `config/captcha.toml` `[keys]` (single source of truth when
+        non-empty) 2. Legacy JSON dict keys under `security.captcha_solver` (backward compat & unit tests)'
     - signature: get_prefix(cfg)
       role: Get bot prefix (from core.prefix).
     - signature: get_typing_enabled(cfg)
@@ -219,6 +216,11 @@ modules:
   references:
   - label: arc42 Building Block View
     ref: 01-overview/architecture-arc42.md#05-building-block-view
+  invariants:
+  - An overlay is applied to a copy of the settings in memory; the saved user settings never change.
+  - 'Built-in presets are read-only. Their exact values are a product choice: start from the user defaults and change only
+    the keys the preset is about.'
+  - A preset may set user-tier keys only.
 - id: core/gateway_options
   subsystem: Core Orchestration Layer
   scale: Compact
@@ -244,7 +246,7 @@ modules:
   purpose: Pre-dispatch gateway event filter for multi-account efficiency.
   constants:
     OWO_BOT_ID: '408785106942164992'
-    REACTION_BOT_ID: '519287796549156864'
+    REACTION_BOT_ID: <public ID of the reminder bot you use>
     FEATURE_IDS_CACHE_TTL: '3.0'
   interface:
     functions:

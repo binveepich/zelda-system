@@ -5,7 +5,7 @@ stateDiagram-v2
     Armed --> Resting: Runtime elapsed >= after_minutes
     Resting --> PersistResume: Rest window elapsed\n(restart_after_rest = true)
     PersistResume --> GracefulShutdown: Write resume_accounts.json\n(exclude captcha/ban/fatal UIDs)
-    GracefulShutdown --> Exit75: Close AutoVote + HTTP + Gateway\nDrain SQLite + WAL checkpoint\nFlush stats/eco/rest/logs
+    GracefulShutdown --> Exit75: Close HTTP + Gateway\nDrain SQLite + WAL checkpoint\nFlush stats/eco/rest/logs
     Exit75 --> SupervisorRestart: Exit Code 75\n(3-5s cooldown)
     SupervisorRestart --> ResumeBoot: Consume resume_accounts.json\n(age <= 600s, skew <= 60s)
     ResumeBoot --> Armed: Start clean accounts only

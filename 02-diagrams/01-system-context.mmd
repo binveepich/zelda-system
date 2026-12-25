@@ -11,12 +11,10 @@ flowchart LR
         WEB <--> STORE
     end
 
-    PROXY["Per-Account Proxy\n(SOCKS5/SOCKS4/HTTP)"]
-    POOL["Random Proxy Pool\n(AutoVote Egress)"]
+    PROXY["Per-Account Proxy\n(one per account)"]
     DISCORD["Discord Gateway & REST/CDN"]
     OWO["OwO Bot\n(408785106942164992)"]
-    SOLVERS["Captcha Web Providers\n(Captchaly / YesCaptcha / NopeCHA / AntiCaptcha / CapSolver)"]
-    TOPGG["Top.gg Voting Surface"]
+    SOLVERS["Captcha Web Providers\n(Captchaly / YesCaptcha / NopeCHA / AntiCaptcha)"]
     HOOK["Discord Webhook Sink\n(#0EA5E9, 3 req/s)"]
 
     OP <-->|"Authenticated HTTP + SSE"| WEB
@@ -24,6 +22,4 @@ flowchart LR
     PROXY <--> DISCORD
     DISCORD <--> OWO
     FLEET -->|"Challenge Only (No Discord Token)"| SOLVERS
-    FLEET -->|"Decoupled HTTP / Browser"| POOL
-    POOL --> TOPGG
     FLEET -->|"Redacted Alert Embeds"| HOOK

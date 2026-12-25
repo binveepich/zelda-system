@@ -1,4 +1,4 @@
-domain: bootstrap
+domain: bootstrap/entrypoints
 baseline: Build b421
 mode: PURE-ARCHITECTURE
 summary: Process entrypoints, wave startup, standby boot, CLI setup & platform launchers.
@@ -7,11 +7,11 @@ modules:
 - id: platform_launchers
   details:
     supported_runtime_classes: |-
-      | Environment Class | Isolation Strategy | OCR Provisioning Strategy | AutoVote Backend Policy | Exit-`75` Supervision |
-      | :--- | :--- | :--- | :--- | :--- |
-      | **Desktop (`Windows 10/11`)** | Dedicated local virtual environment | Portable local Tesseract bundle (no elevation required) | `browser` (headless) or `http` | Cooldown `3s`, relaunch cleanly; pause on fatal non-zero exit |
-      | **Headless Server (`Linux / Debian 13`)** | Strict isolated virtual environment (PEP 668 compliant) | System OCR package with English language data | `browser` when host RAM `>= 1800 MB`, else `http` | Cooldown `5s`, automatic restart on exit `75` |
-      | **Mobile ARM64 (`Android Termux`)** | Virtual environment inheriting prebuilt native image/crypto/numpy libraries | System package + fast English tessdata | **`http` strictly** (headless Chromium skipped) | Wake-lock held across lifecycle; cooldown `5s`, restart on exit `75` |
+      | Environment Class | Isolation Strategy | Exit-`75` Supervision |
+      | :--- | :--- | :--- |
+      | **Desktop (`Windows 10/11`)** | Dedicated local virtual environment | Cooldown `3s`, relaunch cleanly; pause on fatal non-zero exit |
+      | **Headless Server (`Linux / Debian 13`)** | Strict isolated virtual environment (PEP 668 compliant) | Cooldown `5s`, automatic restart on exit `75` |
+      | **Mobile ARM64 (`Android Termux`)** | Virtual environment inheriting prebuilt native image/crypto/numpy libraries | Wake-lock held across lifecycle; cooldown `5s`, restart on exit `75` |
     operating_modes: |-
       1. **Integrated Fleet Mode**: Launches both fleet orchestrator and web control plane.
       2. **Standby Mode**: Boots gateway connections and control plane without dispatching farm commands until explicitly resumed.
@@ -24,10 +24,8 @@ modules:
   subsystem: Bootstrap & Entrypoints
   scale: Medium
   baseline: Build b421
-  purpose: 'Zelda System - standalone Web Dashboard launcher (Dashboard-Only Mode). Run: python run_dashboard.py [--host 0.0.0.0]
-    [--port 8000] [--open] Starts ONLY the Flask dashboard. No ZeldaBot is created, nothing logs into Discord, no farming
-    loop runs. Accounts from config/accounts.json are shown as `Offline / Standby (Dashboard-Only Mode)`. Standalone & deletable:
-    nothing in the project imports this file.'
+  purpose: Starts only the web panel (configuration-only mode). No account connects to Discord; configured accounts are listed
+    as offline.
   constants:
     STANDBY_LABEL: '''Offline / Standby (Dashboard-Only Mode)'''
   interface:
@@ -58,7 +56,8 @@ modules:
   subsystem: Bootstrap & Entrypoints
   scale: Medium
   baseline: Build b421
-  purpose: Zelda System — Multi-Account OwO Fleet Automation Entry Point
+  purpose: 'Entry point of the multi-account runtime: environment check, wave start of all enabled accounts, web panel and
+    one start summary.'
   interface:
     functions:
     - signature: show_banner()
@@ -85,7 +84,7 @@ modules:
   subsystem: Bootstrap & Entrypoints
   scale: Medium-Large
   baseline: Build b421
-  purpose: Zelda System — Setup & Account/Proxy Manager CLI
+  purpose: Interactive setup command line for accounts and proxies.
   interface:
     functions:
     - signature: clean_screen()
@@ -111,13 +110,8 @@ modules:
   subsystem: Bootstrap & Entrypoints
   scale: Compact
   baseline: Build b421
-  purpose: 'Zelda-Web user manager (multi-user email + password auth store). Examples: python zelda_users.py add --username
-    admin --name "Admin" --role admin python zelda_users.py add --username banminh --name "Friend" --role operator (--email
-    works the same way: the login id may be a username or an email address) python zelda_users.py list python zelda_users.py
-    passwd --email friend@example.com python zelda_users.py role --email friend@example.com --role admin python zelda_users.py
-    disable --email friend@example.com python zelda_users.py enable --email friend@example.com python zelda_users.py delete
-    --email friend@example.com Password hashes are never printed. Use `--auth-file` (or `ZELDA_AUTH_FILE`) to target another
-    file.'
+  purpose: 'Command line for the users of the web panel: add, list, change role or password, disable, enable, delete. Password
+    hashes are never printed.'
   interface:
     functions:
     - signature: build_parser()
@@ -137,11 +131,8 @@ modules:
   subsystem: Bootstrap & Entrypoints
   scale: Medium
   baseline: Build b421
-  purpose: 'Zelda-Web entrypoint: dashboard-first runtime (Waitress + Flask + FleetManager). The web UI is always started
-    first and stays alive with 0 accounts, in `--standby` mode and after `stop-all`. Exit codes: 0 = clean stop (SIGINT/SIGTERM),
-    75 = session-cycle clean restart request, 1 = could not bind the port. python zelda_web.py [--host 127.0.0.1] [--port
-    8100] [--standby] [--open] [--public-url URL] tap-to-solve link to captcha webhooks and is accepted by the same-origin
-    request check).'
+  purpose: 'Entry point with the web panel first. The panel starts before the accounts and stays available with zero accounts,
+    on standby and after a full stop. Exit codes: 0 clean stop, 75 planned restart, 1 port not available.'
   constants:
     DEFAULT_HOST: '''127.0.0.1'''
     DEFAULT_PORT: '8100'

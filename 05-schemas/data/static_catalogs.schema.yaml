@@ -17,7 +17,7 @@ catalogs:
 - name: webhook_templates
   consumers:
   - modules/webhook_manager
-  role: Default title/description/footer templates for system_startup and 7 event types (supports optional user override).
+  role: Default title/description/footer templates for system_startup and 6 event types (supports optional user override).
 - name: zelda_quotes
   consumers:
   - cogs/level_quotes

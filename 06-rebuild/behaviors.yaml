@@ -1,0 +1,579 @@
+baseline: Build b421
+purpose: What each module does at run time and how to check it. Use it to write the code and the tests.
+conventions:
+  priority: Lower number is sent first. Defaults - hunt and battle 2, owo and daily 3, most other commands 4, channel switch 5, urgent replies 1.
+  tunable: The value is left open on purpose. Choose a careful default and keep it in the internal settings.
+  owo_day: Starts at 00:00 America/Los_Angeles.
+  can_act: True only when the account is active and has no pause owner, captcha flag, ban, human break, risk rest, deep sleep, session rest, eco-day rest or gem dormancy. A caller may allow the last ones explicitly.
+modules:
+# --- core runtime ---------------------------------------------------------
+- id: core/bot
+  trigger: Account start.
+  behaviour:
+  - 'Scheduler: every 0.25 s look at each registered command. A command is due when now - last_ran >= delay and it is not queued, not held and not waiting for a reply. Put it in the queue once.'
+  - 'Queue: one worker sends one item at a time, ordered by priority, then by time added.'
+  - 'Just before sending, check can_act again, then the eco and dormancy holds, then the remaining cooldown. With up to 60 s left, wait; with more, drop the item.'
+  - 'Response gate: after a send, block the same command until OwO replies. After 12 s retry with 2.5 to 6 s of jitter, at most 2 times, then go back to the normal schedule.'
+  - 'Stall recovery: every 15 s, if nothing happened for 90 s while the account may act, clear waiting replies and stuck queue flags.'
+  - 'Pause owners are a set of names. Pausing adds a name, resuming removes only that name.'
+  - A caller can ask for a send confirmation with the message id. It is always answered, also when the item is dropped.
+  failure: A failed send makes the command due again after about 5 s. A known real cooldown from OwO is never overwritten by a retry.
+  acceptance:
+  - An item waiting in the queue is not sent when a captcha arrives before its turn.
+  - Every send confirmation is answered as sent or dropped; no caller waits forever.
+  - A retry does not shorten a cooldown reported by OwO.
+- id: core/state
+  trigger: Any change of account statistics.
+  behaviour:
+  - Hold statistics per account in memory and write them to disk 1.5 s after the last change, from a background thread.
+  - Give one function that returns the balance of an account, whatever older field it is stored in.
+  failure: An unreadable statistics file is set aside and replaced by an empty one; the program continues.
+  acceptance:
+  - 100 changes within one second cause one or two writes.
+  - A normal stop writes the last change.
+- id: core/defaults
+  trigger: Every read or save of settings.
+  behaviour:
+  - Merge in this order - internal defaults, global user settings, account override, preset overlay.
+  - Save only values that differ from the layer below.
+  - Refuse a hunt or battle cooldown below 15 s, or a range whose minimum is above its maximum.
+  failure: Invalid settings are refused with the name of the field; the old settings stay active.
+  acceptance:
+  - Saving an account override that equals the global settings produces an empty override.
+- id: core/presets
+  trigger: Settings are read for an account with a preset.
+  behaviour:
+  - Built-in kinds are farm (play actively and use gems and boxes), eco (collect, spend nothing), and automatic switching between both. An eco preset can also keep HuntBot running.
+  - Apply the preset as an overlay on a copy; keep the user's own settings unchanged.
+  acceptance:
+  - Turning a preset on and off again gives exactly the settings from before.
+- id: core/gateway_options
+  trigger: Client creation.
+  behaviour: [Keep message and member caches small (about 100 messages) and pass only options the installed library knows.]
+  acceptance: [An unknown option never prevents the client from starting.]
+- id: core/target_filter
+  trigger: Every incoming message.
+  behaviour: [Pass on only messages from OwO in a watched channel or in a direct message.]
+  acceptance: [A user who copies an OwO text triggers nothing.]
+- id: core/reconnect_governor
+  trigger: Gateway connect or reconnect of any account.
+  behaviour:
+  - Leave at least 3 s between two connects in the whole process.
+  - When 10 or more accounts drop within 5 s, wait a random 30 to 120 s before reconnecting.
+  acceptance: [After a simulated drop of 50 accounts no two connects are closer than 3 s.]
+- id: core/reply_fallback
+  trigger: A reply is missing, for example after a short disconnect.
+  behaviour: [Read the last few messages of the channel, or of the OwO direct messages, and feed the matching one into the normal message path once.]
+  acceptance: [A message that was already handled is not handled a second time.]
+- id: core/global_rate_limiter
+  trigger: Every webhook.
+  behaviour: ['One token bucket for the process, 3 requests per second, safe across threads and event loops.']
+  acceptance: [Ten threads sending together stay below the limit.]
+# --- safety ---------------------------------------------------------------
+- id: cogs/security
+  trigger: Every OwO message addressed to the account, in a channel or by direct message.
+  behaviour:
+  - First exclude HuntBot and normal game messages, unless the text contains real verification wording or a captcha link.
+  - Check in this order - solved confirmation, ban, web captcha link, image captcha, wrong-code reply, web prompt without a link.
+  - On a captcha, pause with owner captcha at once, stop the queue, alert the operator, inform the wave shield, then start solving.
+  - 'Image: read the letters, send the answer by direct message, wait for the confirmation. On a wrong code use the next tier, up to the configured limit.'
+  - 'Web: run the solver tiers until solved or the deadline is near, then hand over to the operator.'
+  - On the solved confirmation remove the captcha pause and start with a slower pace.
+  - On a ban set the banned flag, stop the account and alert the operator. Nothing starts it again automatically.
+  failure: When every way fails the account stays paused and the challenge appears in the control plane.
+  acceptance:
+  - The same captcha image arriving twice within 10 s is solved once.
+  - A solved confirmation that arrives during solving ends the solving.
+  - A quest, shop or inventory message with a picture is not taken for a captcha.
+- id: modules/captcha_solver
+  trigger: Image captcha.
+  behaviour:
+  - Run one shared CPU model session for the whole process, outside the event loops.
+  - Accept the result only if the number of letters matches the length given in the message.
+  - Use the external image-to-text provider when the model is missing, unsure, or was wrong before.
+  failure: Return "no answer"; never guess.
+  acceptance: ['With an expected length of 5, a 4 letter result is refused.']
+- id: modules/tiered_solver
+  trigger: Web captcha.
+  behaviour:
+  - Try Captchaly, YesCaptcha, NopeCHA, AntiCaptcha in this order, using only those with a key.
+  - Separate auth, network and no_credits errors. Skip a provider without credit, retry a network error.
+  acceptance:
+  - A network error during the balance check does not mark a provider as empty.
+- id: modules/web_solver
+  trigger: A web captcha needs a solution or a person.
+  behaviour: [Run the configured solver, keep a queue of open challenges for the operator, and accept an answer from the control plane.]
+  acceptance: [An answer for a challenge that has expired is refused with a clear message.]
+- id: modules/services/*
+  trigger: Call from the tiered solver.
+  behaviour: [Create a task, poll until solved or the time limit, read the balance, and translate all errors into the four shared classes.]
+  acceptance: [Every adapter passes the same contract test with recorded answers.]
+- id: utils/captcha_config
+  trigger: Any read or change of captcha settings.
+  behaviour: [Keep keys only in captcha.toml, reload when the file changes, show keys masked.]
+  acceptance: [A changed key is used without a restart.]
+- id: core/captcha_retry
+  trigger: A solver round failed.
+  behaviour: ['Allow up to 3 rounds with 20 to 40 s between them, and only while at least 180 s remain before the deadline.']
+  acceptance: [Without credit no further round is started.]
+- id: core/captcha_stats
+  trigger: A captcha is recorded, or a hunt or battle delay is computed.
+  behaviour: ['Slow down after captchas in the last 72 h: 2 of them 1.25x, 3 of them 1.5x, 4 or more 1.75x. All slowdown factors together never exceed 4x.']
+  acceptance: [The delay returns to normal when the captchas are old enough.]
+- id: core/captcha_wave
+  trigger: A security captcha on any account.
+  behaviour:
+  - Count different accounts with a captcha in the last 5 minutes.
+  - At 3 or more, pause the healthy active accounts with owner wave_hold for a random 20 to 40 minutes, then release them one by one over 10 minutes.
+  - Leave out accounts that are already paused, asleep, stopped or have a captcha themselves.
+  acceptance:
+  - Two captchas on the same account count once.
+  - An account the operator paused by hand is still paused after the wave ends.
+- id: core/lost_command
+  trigger: Check every 60 s.
+  behaviour: [If hunt or battle should have run but did not for 300 s, register it again.]
+  acceptance: [A paused or resting account is never reported as lost.]
+- id: core/loop_watchdog
+  trigger: Heartbeat of every event loop each 0.5 s.
+  behaviour: [Report a loop that is blocked for more than 5 s with its call stack but without variable values, at most every 30 s.]
+  acceptance: [The report never contains tokens or message texts.]
+- id: core/memory_watchdog
+  trigger: Every 30 s.
+  behaviour: [Record memory use, warn at 80 percent of the host memory, and move long-lived start-up objects out of garbage collection after 5 minutes.]
+  acceptance: [The program runs normally when memory data is not available.]
+# --- basic farm -----------------------------------------------------------
+- id: cogs/grinding
+  trigger: Scheduler.
+  behaviour:
+  - Register hunt, battle and owo with start offsets of 5, 8 and 15 s.
+  - After every confirmed reply choose a new random delay from the configured range and multiply it by the current slowdown.
+  - 'owo uses 10 to 13 s by default, and 5 s more while the reaction bot handles it.'
+  - Count each OwO message once, remembering the last 500 message ids.
+  failure: A hunt or battle cooldown below 15 s removes both commands and pauses the account with a configuration warning.
+  acceptance:
+  - Ten following delays are not all equal.
+  - An edited message does not count the same hunt twice.
+- id: core/hunt_counter
+  trigger: Every confirmed hunt or battle.
+  behaviour:
+  - Count hunts per OwO day, save every 10 s and keep 3 days.
+  - 'Slow down by hunts: from 200 1.5x, 250 2.0x, 300 2.25x, 350 2.5x, 400 3.0x.'
+  - From 250 hunts also take a long rest of 2 to 3 hours. Quest and daily work stays allowed.
+  acceptance: [The counter starts at zero after the OwO reset and survives a restart.]
+- id: cogs/reactionbot
+  trigger: The reminder bot mentions the account.
+  behaviour: ['Wait 0.5 to 1.0 s, then make the named command due. Battle follows hunt after 1 s.']
+  failure: Skipped when the account may not act or the same command was sent less than 5 s ago.
+  acceptance: [A mention during a captcha pause sends nothing.]
+- id: cogs/cooldown_manager
+  trigger: Own messages and "slow down" replies.
+  behaviour:
+  - When the operator types a command by hand, reset the timer of that command.
+  - Read the waiting time from a reply and use it for the command that caused it. For waits up to 15 s hold the whole account for that time.
+  - Commands sent to help another account do not change the own timers.
+  acceptance: [A manual hunt is not followed by an automatic one before its cooldown ends.]
+- id: cogs/response_handler
+  trigger: Every new or edited OwO message in a watched channel or direct message.
+  behaviour:
+  - Build one text from content, embeds and Component V2, then recognise successes, experience, balance, level, drops and finished quests.
+  - Tell the owning module; this module does not send game commands itself, except to accept a duel.
+  - Report each rare pet, rare box and daily once.
+  acceptance: [Results that arrive through an edit are recognised the same way.]
+- id: modules/identity
+  trigger: Every OwO message.
+  behaviour: [Match mention, reply, user name, display name and server nickname as whole words, with invisible characters and formatting removed.]
+  acceptance: ['The name "ann" does not match a message for "annika".']
+- id: cogs/daily
+  trigger: 24 h after the last claim; at start after about 3 s if due.
+  behaviour: [Send the command, save the time, and use the remaining time from OwO plus 10 to 30 s when it says to wait.]
+  acceptance: [The saved time is per account and survives a restart.]
+- id: cogs/c_p
+  trigger: Cooldown of pray and curse, or a help request from a quest.
+  behaviour: [Pray or curse a configured target or oneself. An open quest request of another account goes first.]
+  acceptance: [With pray and curse switched off, a help request is still served.]
+- id: cogs/cookie
+  trigger: Once per OwO day.
+  behaviour:
+  - Wait 10 minutes after the reset and 45 s after start, so quest requests are known first.
+  - Choose a recipient with an open cookie quest, highest OwO level first, then the configured target.
+  failure: Release the reserved recipient if the send fails, and try again after a pause of 10 minutes when there is no target.
+  acceptance: [Two accounts never use the same reserved cookie slot.]
+- id: cogs/gems
+  trigger: A hunt reply shows a missing gem.
+  behaviour:
+  - Open the inventory at most every 15 s, read gem counts, equip one gem per missing kind.
+  - Order by tier as configured, highest or lowest first; optionally only complete sets of one tier.
+  - Hold hunt and battle while the check runs, for at most 20 s.
+  - Remember kinds that are used up and stop checking them until new ones arrive. If all main kinds are gone and no boxes are left, start gem dormancy if enabled.
+  acceptance:
+  - A gem kind that is switched off is never equipped.
+  - A missing inventory reply does not stop hunting for longer than the limit.
+- id: cogs/auto_open
+  trigger: A drop message.
+  behaviour: ['Record the drop, wait about 1.2 s, open crates and lootboxes if allowed, at most every 10 s per kind.']
+  failure: '"No boxes" pauses opening for 1 h, "no crates" for 24 h or until the reset time in the message.'
+  acceptance: [In the eco phase boxes are counted but stay closed.]
+- id: core/drop_quota
+  trigger: Drop message or checklist board.
+  behaviour: [Count up to 3 lootboxes and 3 crates per OwO day, ignore repeated message ids, and raise the count when the board shows more.]
+  acceptance: [The board never lowers a count that was really seen.]
+- id: cogs/sell_sac
+  trigger: Check every 60 s.
+  behaviour: ['Sell every 20 min and sacrifice every 60 min, as configured. When cowoncy is short, sell 2 s later with higher priority.']
+  acceptance: [Nothing is sold while the account is paused or resting.]
+- id: cogs/shop
+  trigger: Configured interval.
+  behaviour:
+  - Buy rings only when the balance is known and high enough. Ask for the balance once if it is unknown.
+  - Buy a weapon crate with 40 shards without looking at cowoncy. If both are configured, take turns.
+  acceptance: ['With 39 shards no crate is bought, with 40 one is.']
+- id: cogs/gambling
+  trigger: 30 to 60 s between games.
+  behaviour:
+  - Play only when the balance is known and between the minimum and maximum.
+  - Fixed bet, or double after a loss and reset after a win, never above max_bet.
+  - Track wins, losses, streak and net result; count each message once.
+  acceptance: [An unknown balance leads to no bet.]
+- id: utils/blackjack_agent
+  trigger: An open blackjack game.
+  behaviour: [Return hit or stand from the own hand and the visible dealer card.]
+  acceptance: [It always stands on 21 and never answers for a finished game.]
+- id: cogs/rpp
+  trigger: Every 60 s.
+  behaviour: ['Send one random command of run, pup and piku. One that is used up for the day rests for 24 h.']
+  acceptance: [When all three are used up, nothing is sent.]
+- id: cogs/huntbot
+  trigger: The return time from OwO, or a short recheck.
+  behaviour:
+  - Use the real return time first, then a planned short recheck, then 15 minutes as default.
+  - 'Rechecks: 20 s after a return, 60 s when no time was given, 120 s after sending the password.'
+  - Upgrade traits in the configured order up to the target level.
+  failure: Errors delay only HuntBot.
+  acceptance:
+  - A config reload keeps the return time.
+  - A failed password never pauses the account or counts for the wave shield.
+- id: modules/huntbot_solver
+  trigger: HuntBot password image.
+  behaviour: [Read the password and return it with a time limit, separate from the security captcha path.]
+  acceptance: [A time-out returns control to cogs/huntbot.]
+- id: modules/huntbot_manager
+  trigger: HuntBot status with free essence.
+  behaviour: [Choose the next trait upgrade from priorities, levels and essence.]
+  acceptance: [It never plans an upgrade that costs more than the essence available.]
+- id: cogs/giveaway
+  trigger: An OwO giveaway message, and a look at the last 6 messages at start.
+  behaviour:
+  - Join after a random 40 to 100 s. For missed giveaways start after 5 to 20 s with 2.5 to 6 s between joins.
+  - Check again before clicking that the feature is on, the account may act and it has not joined yet.
+  failure: Retry after 429 or a server error. Disabled buttons mean the giveaway is over.
+  acceptance: [The same giveaway is joined once, also after a restart.]
+- id: cogs/level_quotes
+  trigger: Configured interval, 60 to 90 s by default.
+  behaviour: ['Send a random quote of allowed length, or the next line of a group conversation if at least two idle accounts share the channel.']
+  acceptance: [An account that farms actively does not take part in group chat.]
+- id: cogs/channelswitch
+  trigger: 300 to 350 s by default.
+  behaviour: [Move to another configured channel, never while a command is running.]
+  acceptance: [With one channel configured nothing happens.]
+- id: cogs/control
+  trigger: The account itself writes .stop, .start, .resume or .status.
+  behaviour: [Pause or resume with owner manual, or start an account that is on standby.]
+  acceptance: [.start does not end a captcha pause or a ban.]
+- id: cogs/others
+  trigger: Rules prompt, "no team" reply or balance reply.
+  behaviour: ['Accept the rules after 0.6 to 1.7 s, or build a first team with up to 3 pets from the zoo.']
+  acceptance: [An existing team is never changed.]
+- id: modules/zelda_human
+  trigger: Before every send, and the timer for long breaks.
+  behaviour:
+  - Wait a reaction time, show typing for a time that fits the text length, sometimes make and correct a typo.
+  - Keep typing below 4.5 s for commands and 8 s for chat lines.
+  - Take a break of about 10 minutes after about 45 minutes of active time, both with random variation.
+  - Check again after typing that the account may still act.
+  acceptance:
+  - A captcha that arrives while typing stops the send.
+  - An owed long break is remembered across a restart.
+- id: utils/misspell
+  trigger: Typing simulation.
+  behaviour: [Replace a letter by a keyboard neighbour, or drop, double or swap letters, at the configured rate.]
+  acceptance: [The text that is finally sent is always correct when it is a command.]
+# --- rest and eco ---------------------------------------------------------
+- id: core/eco_automation
+  trigger: Change of box or gem counts.
+  behaviour:
+  - Eco to farm when the lootbox count reaches the threshold (100 by default).
+  - Farm to eco when an enabled main gem kind is used up and no boxes are left.
+  - Never switch twice within 30 minutes. Save the phase.
+  acceptance: [Unknown counts never cause a switch.]
+- id: core/eco_day
+  trigger: Progress of daily, quests or drops in the eco phase.
+  behaviour:
+  - When daily, quests and 3/3 drops are done, hold hunt, battle, owo, gambling, pray, curse, rpp, shop, sell and sacrifice until the OwO reset.
+  - Keep HuntBot, inventory, opening and help for other accounts allowed.
+  acceptance: [A quest request from another account is still served.]
+- id: core/gem_dormancy
+  trigger: Main gems (hunt, empowered, lucky) and boxes are empty.
+  behaviour:
+  - Hold risky farm and gambling commands until a restock or the OwO reset.
+  - Always allow daily, captcha, quest, checklist, cookie, inventory, balance, boss, friend battles and level quotes.
+  acceptance: [Equipping a new main gem ends dormancy at once.]
+- id: core/deepsleep_manager
+  trigger: 80 to 100 minutes of running time by default.
+  behaviour: ['Put all accounts to sleep for 120 to 300 minutes with the gateway still connected, then wake them with 5 to 45 s of jitter.']
+  acceptance: [The sleep phase continues correctly after a restart.]
+- id: core/reset_guard
+  trigger: A long break or sleep is about to start.
+  behaviour: ['If it would cover the time from 15 minutes before the OwO reset and daily work is open, postpone it and remember it as owed, for at most 4 h.']
+  acceptance: [The owed break is taken once the daily work is done.]
+- id: core/rest_state
+  trigger: Start, end or postponement of a rest.
+  behaviour: [Save rest end times and owed breaks per account.]
+  acceptance: [A restart in the middle of a rest does not shorten it.]
+- id: core/standby
+  trigger: Start of the program, or start of an account by the operator.
+  behaviour:
+  - Connect accounts but send nothing until they are started.
+  - After a planned restart start exactly the accounts from the resume file, if it is at most 10 minutes old.
+  - Never include accounts with a captcha, a ban or a fatal stop.
+  acceptance: [The resume file is used once and then removed.]
+- id: core/session_cycle
+  trigger: Configured running time.
+  behaviour: ['Rest all accounts, write the resume file, stop clients, flush all writers, close the database and exit with code 75.']
+  acceptance: [No queued write is lost by the restart.]
+# --- quests and equipment -------------------------------------------------
+- id: cogs/quest
+  trigger: Planned sweep, a "quest completed" notice, or a request from the control plane.
+  behaviour:
+  - Read Quests, Daily and Weekly one after the other; skip tabs already done for this period.
+  - Claim finished rows, wait for the updated board and record the tab as done only when no open row is left.
+  - After a completion notice sweep again after 5 to 10 s.
+  failure: An unreadable tab leads to no action and one notice per OwO day.
+  acceptance: [A click without an updated board does not mark the tab as done.]
+- id: utils/quest_types
+  trigger: A board row.
+  behaviour: [Remove formatting, emojis, row numbers and counts, then map the text to one known quest type or unknown.]
+  acceptance: ['"Hunt 50 times" and "Hunt 100 times" give the same type.']
+- id: zelda_engines/quest_engine
+  trigger: New quest rows, and a regular tick.
+  behaviour:
+  - Order open tasks by how long they take. Let normal farming finish hunt and battle tasks.
+  - Ask the quest coordinator for tasks that need another account.
+  - Never wait inside the tick; what is not possible now is tried again later.
+  acceptance: [A missing helper does not delay hunting.]
+- id: core/quest_done
+  trigger: A tab is complete.
+  behaviour: [Save until when a tab is done - next OwO reset, or next Monday 00:00 for weekly.]
+  acceptance: [Dates are right on both days when daylight saving changes.]
+- id: core/quest_reroll
+  trigger: A sweep shows a quest that is unknown, cannot be done, is blocked for 3 h or stands still for 6 h.
+  behaviour:
+  - Check the six guards of BR-12 in order and stop at the first that fails.
+  - Reroll one slot, save it, sweep again after 6 s and compare the boards.
+  failure: If the wrong row disappeared, switch automatic reroll off for this account until the restart.
+  acceptance: [Two rerolls of one account never run at the same time.]
+- id: cogs/weapon
+  trigger: Switched on by the operator.
+  behaviour:
+  - Read all inventory pages, protect equipped, favourite and planned weapons.
+  - Before confirming a sale or dismantle, read the confirmation card and cancel if it contains a protected weapon or hides items ("...and N more").
+  acceptance: [An incomplete inventory leads to no sale.]
+- id: cogs/team_builder
+  trigger: Switched on by the operator.
+  behaviour: [Rank pets and weapons, fill empty slots, equip fitting weapons and mark them as protected. Wait while the account has a boss turn.]
+  acceptance: [No change of team happens during a boss fight.]
+# --- many accounts --------------------------------------------------------
+- id: core/boss_coordinator
+  trigger: A boss card in a shared channel.
+  behaviour:
+  - Plan one turn per account - boss quest holders first, then by level from high to low.
+  - Give each turn a random gap (tunable) and continue when an account does not use its turn in time.
+  - Allow one refresh per channel at a time when the card is older than about 10 minutes, because its buttons no longer work.
+  acceptance:
+  - 20 accounts asking at the same time get 20 different times.
+  - An account that is paused in the middle does not block the others.
+- id: cogs/boss
+  trigger: The own turn.
+  behaviour:
+  - Click Fight, then Confirm if asked, with at least 0.65 s before the click.
+  - Count the fight only when an interaction success or an updated card confirms it. Try at most 3 times.
+  - Stop for the rest of the period when OwO says there is no ticket.
+  acceptance: [Inspect and Leaderboard are never clicked.]
+- id: core/quest_coordinator
+  trigger: An account needs help, or a helper is free.
+  behaviour:
+  - Keep open requests with owner, type, amount, guild and channel.
+  - Reserve a helper for a short time (tunable) so not all accounts help at once. Release it when the send fails.
+  acceptance:
+  - An account never helps itself.
+  - Without a common channel in the same guild there is no help.
+- id: core/battle_friend
+  trigger: A friend-battle quest.
+  behaviour: ['Reserve a partner, hold the normal battle of both, send the challenge, wait until it really arrived, accept it, repeat as needed, then release both.']
+  acceptance: [Both accounts farm normally again after any error.]
+- id: core/group_chat
+  trigger: At least two idle accounts in a chat channel.
+  behaviour: [Play short conversations with 2 or 3 accounts, with gaps, typing time and slower nights. Do not repeat a dialogue within 3 days.]
+  acceptance: [The hourly limit of lines per channel is kept.]
+- id: zelda
+  trigger: Program start.
+  behaviour: ['Check the environment, load settings, start accounts in waves of 10 with 1.5 to 3.5 s between accounts and 3 to 6 s between waves, then send one start summary.']
+  acceptance: [One account with a wrong token does not stop the others.]
+- id: utils/proxy_manager
+  trigger: Account start, or a change in the proxy list.
+  behaviour: [Return the assigned proxy of the account, test it on request, assign a free proxy to an account that has none.]
+  failure: Raise an error instead of continuing without a proxy.
+  acceptance:
+  - An account that is set to use no proxy is allowed only when the operator chose that explicitly.
+# --- component v2 ---------------------------------------------------------
+- id: component_v2_zelda/parser
+  trigger: Every message with components.
+  behaviour:
+  - Walk the tree through components and accessories, collect texts and buttons in order.
+  - Find the Fight button by id, then by exact label. Find Confirm by id, then label, then green style.
+  - Keep the raw components of the last 512 messages.
+  acceptance: [Unknown node types are skipped without an error.]
+- id: component_v2_zelda/interactions
+  trigger: A module wants to press a button.
+  behaviour: ['Send the click through the account proxy with a new, always growing nonce. HTTP 204 means accepted, not successful; success comes from the gateway or an updated message.']
+  failure: Without a live gateway session the click fails at once.
+  acceptance: [Two clicks never share a nonce.]
+# --- storage and logs -----------------------------------------------------
+- id: utils/atomic_io
+  trigger: Every file save.
+  behaviour: ['Write a temporary file in the same folder, flush, then replace. On a Windows lock try 4 times with 30 ms between.']
+  acceptance: [A failed replace leaves the old file unchanged and removes the temporary one.]
+- id: utils/history_tracker
+  trigger: Statistics, balance, logs and giveaway joins.
+  behaviour: ['One writer thread, up to 200 statements per transaction, a savepoint per statement, WAL mode. Checkpoint on a clean stop.']
+  acceptance: [Reading statistics never waits for a running batch longer than the busy timeout.]
+- id: utils/config_migrator
+  trigger: Program start.
+  behaviour: [Bring older config files to the current format, keep a copy of the original, and do nothing on the second run.]
+  acceptance: [Running it twice gives the same files.]
+- id: modules/file_logger
+  trigger: Every log call.
+  behaviour: ['One folder per session with a readable log, a JSON-lines log and an error log, rotated at 25 MB, with secrets masked.']
+  acceptance: [An error while logging never stops the account.]
+- id: modules/webhook_manager
+  trigger: An event that is switched on.
+  behaviour:
+  - Queue by priority - critical, high, low - and send from one worker.
+  - Follow Retry-After on 429, retry server errors with growing pauses, remove unknown placeholders and secrets.
+  - Hold messages during start-up and send one summary.
+  acceptance: [A captcha alert overtakes waiting daily reports.]
+- id: zelda_engines/setup_engine
+  trigger: First start.
+  behaviour: [Check the runtime version, folders, config files and imports, and say in plain words what is missing.]
+  acceptance: [It never overwrites an existing config file.]
+# --- control plane --------------------------------------------------------
+- id: dashboard/app
+  trigger: HTTP requests.
+  behaviour: [Serve pages, core routes and the event stream. Hand every change to the event loop of the account concerned.]
+  acceptance: [A slow browser on the event stream does not slow down other users or accounts.]
+- id: web_platform/auth
+  trigger: Login and every protected request.
+  behaviour: ['Two roles, admin and operator. Hash with scrypt, take the same time for unknown users, limit attempts per name and address.']
+  acceptance:
+  - An operator cannot open user management or backups.
+  - The last admin cannot be deleted or disabled.
+- id: web_platform/security
+  trigger: Every changing request.
+  behaviour: [Check origin, set security headers, mask secrets in answers.]
+  acceptance: [A request from another origin is refused.]
+- id: web_platform/runtime
+  trigger: Start, pause, resume and stop from the panel.
+  behaviour: [Run the accounts in their own thread so the panel stays available when accounts stop or fail.]
+  acceptance: [Stopping all accounts leaves the panel usable.]
+- id: web_platform/config_ops
+  trigger: Settings saved in the panel.
+  behaviour: [Accept only user-tier keys, validate, copy the old file, save atomically, and tell the running accounts.]
+  acceptance: [The last 10 copies are kept.]
+- id: web_platform/ui_presets
+  trigger: Basic view and preset list.
+  behaviour: [Translate simple choices into user-tier settings. Paces are safe, balanced and fast.]
+  acceptance: [No preset contains an internal key, an ID or a secret.]
+- id: web_platform/custom_presets
+  trigger: The user saves, edits or applies an own preset.
+  behaviour: [Store up to 60 named presets, checked on every write, without IDs or secrets.]
+  acceptance: [A preset made on one account can be used on any other.]
+- id: web_platform/web_routes
+  trigger: Requests for presets, wizard, bulk actions and system view.
+  behaviour: [Get all dependencies passed in; never import the host application. Limit bulk actions to 200 accounts and report the result per account.]
+  acceptance: [One failing account in a bulk action does not stop the rest.]
+- id: web_platform/discord_check
+  trigger: Token check in the add-account wizard.
+  behaviour: [Ask Discord for the profile once and return only public fields. Limit the number of checks.]
+  acceptance: [The token appears in no log or answer.]
+- id: web_platform/system_inspector
+  trigger: System view or log download.
+  behaviour: [Show CPU, memory, disk and process data, read-only, and pack masked logs.]
+  acceptance: [The bundle contains none of the known secrets.]
+- id: web_platform/captcha_link
+  trigger: A public panel address is configured.
+  behaviour: [Add a link to the captcha page of the panel to captcha alerts. Leave templates edited by the user alone.]
+  acceptance: [Without an address no link appears.]
+- id: web_platform/log_rotation
+  trigger: Once per day.
+  behaviour: [Start a new log folder and delete folders older than the configured time.]
+  acceptance: [The folder in use is never deleted.]
+- id: web_platform/backup_job
+  trigger: Configured schedule.
+  behaviour: [Write an encrypted backup and keep the newest N.]
+  acceptance: [A failed backup never removes an older good one.]
+- id: core/backup/crypto
+  trigger: Backup and restore.
+  behaviour: [Use the ZBAK1 format from ADR-0008.]
+  acceptance: [Two backups of the same data differ, because salt and nonce are random.]
+- id: core/backup/snapshot
+  trigger: Backup.
+  behaviour: [Copy the running database with the online backup function and add a list of checksums. Leave live secrets out unless asked for.]
+  acceptance: [A damaged file is found by its checksum before anything is restored.]
+- id: dashboard/health_rules
+  trigger: Every state update.
+  behaviour: ['Classify each account as good, warn, bad or unknown, with a reason.']
+  acceptance: [Missing data gives unknown, never good.]
+- id: zelda_users
+  trigger: Command line.
+  behaviour: [Add, list, disable, enable and delete users, change role and password. Never print a hash.]
+  acceptance: [The password is read without being shown.]
+# --- small helpers and entry points --------------------------------------
+- id: utils/platform
+  trigger: Program start.
+  behaviour: [Detect Windows, Linux or Termux once and offer flags such as "desktop alerts available".]
+  acceptance: [No other module asks for the operating system by itself.]
+- id: utils/utils
+  trigger: Any display of a duration.
+  behaviour: [Format seconds as a short readable text.]
+  acceptance: [Zero and very long durations give a sensible text.]
+- id: modules/zelda_logs
+  trigger: Every console line.
+  behaviour: [Colour by category and mask secrets before printing.]
+  acceptance: [A token inside an error text is masked.]
+- id: zelda_ascii/zelda_ascii
+  trigger: Program start.
+  behaviour: [Print the banner. Fall back to plain text when the console cannot show it.]
+  acceptance: [A console without Unicode support does not stop the start.]
+- id: platform_launchers
+  trigger: The operator starts the program.
+  behaviour: [Start it in its isolated environment, start again after exit code 75, and stop on any other error.]
+  acceptance: [A wrong setting does not lead to an endless restart loop.]
+- id: zelda_setup
+  trigger: Command line.
+  behaviour: [Add, change and remove accounts and proxies step by step, with tokens masked.]
+  acceptance: [Cancelling in the middle saves nothing.]
+- id: zelda_web
+  trigger: Start with the web panel as the main program.
+  behaviour: [Start the panel first, then the accounts, unless standby is chosen.]
+  acceptance: [A port that is in use gives a clear message and exit code 1.]
+- id: run_dashboard
+  trigger: Start of the panel alone.
+  behaviour: [Show the configured accounts as offline and allow changes to settings. No connection to Discord is made.]
+  acceptance: [No gateway client is created.]
+- id: web_platform/bootstrap
+  trigger: Start of the web panel.
+  behaviour: [Create missing folders and files, replace a placeholder session key, and create the first admin.]
+  acceptance: [An existing user file is never changed.]
+- id: dashboard/frontend_architecture
+  trigger: The operator opens the panel.
+  behaviour: [Show the views listed in the module file, update live from the event stream, and switch language and theme without a reload.]
+  acceptance: [After a lost connection the live view returns by itself.]

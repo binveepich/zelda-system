@@ -103,30 +103,8 @@
             },
             "rare_boxes": {
               "type": "boolean"
-            },
-            "vote": {
-              "type": "boolean"
             }
           }
-        }
-      }
-    },
-    "auto_vote": {
-      "type": "object",
-      "description": "Decoupled Top.gg AutoVote policy.",
-      "properties": {
-        "enabled": {
-          "type": "boolean"
-        },
-        "webhook_notify": {
-          "type": "boolean"
-        },
-        "cooldown_hours": {
-          "type": "number",
-          "default": 12
-        },
-        "use_account_proxy": {
-          "type": "boolean"
         }
       }
     },
@@ -257,9 +235,6 @@
           "type": "object"
         },
         "boss": {
-          "type": "object"
-        },
-        "cash_transfer": {
           "type": "object"
         },
         "weapon": {

@@ -8,21 +8,21 @@ modules:
   subsystem: External Integration Modules
   scale: Medium-Large
   baseline: Build b421
-  purpose: Internal external integration modules component for Zelda System.
+  purpose: Reads OwO letter-word image captchas with the local ONNX model first and an external image-to-text provider second.
   interface:
     classes:
     - name: CaptchaSolver
-      description: 'Solves OwO classic letter-word (3-8 char) security captchas. Tier 1: Local process-shared ONNX model (best.onnx)
-        with alpha compositing, contrast normalization, secondary NMS, confidence filtering, and strict expected_length left-to-right
-        x_center ordering. Tier 2: Fallback external case-sensitive OCR (YesCaptcha / Anti-Captcha ImageToTextTask) when ONNX
-        fai'
+      description: 'Solves OwO classic letter-word (3-8 character) security captchas. Tier 1: process-shared local ONNX model
+        with alpha compositing, contrast normalisation, secondary NMS, confidence filtering and strict left-to-right ordering
+        by expected length. Tier 2: external case-sensitive image-to-text provider (YesCaptcha / AntiCaptcha) when ONNX fails
+        or a wrong code is reported.'
       methods:
       - signature: __init__(self, bot)
       - signature: onnx_session(self)
       - signature: async solve_image(self, url, letter_count)
         role: Solve an image captcha for a given URL, file path, base64 string, or bytes. Tries local ONNX first on initial
-          attempt (non-blocking via `asyncio.to_thread`), falling back to configured external OCR APIs if ONNX fails or on
-          wrong-code retry.
+          attempt (non-blocking via `asyncio.to_thread`), falling back to configured external image-to-text providers if ONNX
+          fails or on wrong-code retry.
     functions:
     - signature: setup_solver(bot)
   dependencies:
@@ -157,7 +157,7 @@ modules:
   subsystem: Captcha Provider Adapters
   scale: Medium
   baseline: Build b421
-  purpose: Internal captcha provider adapters component for Zelda System.
+  purpose: 'AntiCaptcha adapter: create task, poll for the result, query balance, map errors to the shared failure classes.'
   interface:
     classes:
     - name: AntiCaptchaService
@@ -210,7 +210,7 @@ modules:
   subsystem: Captcha Provider Adapters
   scale: Medium
   baseline: Build b421
-  purpose: Internal captcha provider adapters component for Zelda System.
+  purpose: 'NopeCHA adapter: create task, poll for the result, query balance, map errors to the shared failure classes.'
   interface:
     classes:
     - name: NopeCaptchaService
