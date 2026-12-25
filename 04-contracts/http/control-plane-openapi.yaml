@@ -411,7 +411,7 @@ paths:
   /api/proxies/bulk:
     post:
       tags: [Proxies]
-      summary: Bulk import proxies supporting 6 text formats and AutoProtocol
+      summary: Import several proxies, one entry per line
       responses:
         "200": { description: Import counts. }
   /api/proxies/test:
@@ -423,7 +423,7 @@ paths:
   /api/proxies/assign:
     post:
       tags: [Proxies]
-      summary: Distribute healthy proxies across accounts
+      summary: Assign one proxy to each account that has none
       responses:
         "200": { description: Assignment map. }
   /api/proxies/{proxy_id}:

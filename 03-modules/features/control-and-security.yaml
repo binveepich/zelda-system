@@ -1,67 +1,14 @@
 domain: features/control-and-security
 baseline: Build b421
 mode: PURE-ARCHITECTURE
-summary: Security handling, response dispatch, cooldowns, AutoVote, channel rotation, reactions & control cogs.
-module_count: 9
+summary: Security handling, response dispatch, cooldowns, channel rotation, reactions & control cogs.
+module_count: 8
 modules:
-- id: cogs/auto_vote
-  subsystem: Domain Feature Cogs
-  scale: Large (Core Subsystem)
-  baseline: Build b421
-  purpose: Headless Top.gg AutoVote cog running independently of the farm queue.
-  constants:
-    MAX_IP_SWITCHES: '2'
-    MAX_FLEET_STAGGER_SECONDS: '120.0'
-    RATE_LIMIT_MIN_SECONDS: '3600.0'
-    RATE_LIMIT_MAX_SECONDS: '3900.0'
-    CF_BACKOFF: (1800.0, 3600.0)
-    FAIL_BACKOFF_BASE_SECONDS: '600.0'
-    FAIL_BACKOFF_MAX_SECONDS: '3600.0'
-    FAIL_BACKOFF: (600.0, 900.0)
-  interface:
-    classes:
-    - name: VoteEgress
-      description: 'One outbound route for a Top.gg vote: a proxy from config/proxies.txt, or the main IP.'
-      methods:
-      - signature: direct(cls)
-      - signature: from_url(cls, url)
-    - name: AutoVote
-      description: Background cog that votes for OwO Bot on Top.gg independently of zelda_queue.
-      methods:
-      - signature: __init__(self, bot, db_path, client_cls, ip_switch_delay, vote_timeout)
-      - signature: get_telemetry(self)
-        role: Return structured live AutoVote status and Unix epoch timestamps for the Dashboard.
-      - signature: async register_actions(self)
-      - signature: async cog_unload(self)
-    functions:
-    - signature: normalize_egress_key(proxy)
-      role: Return a deterministic key identifying the outbound IP/proxy egress.
-    - signature: egress_cooldown_remaining(proxy, now)
-      role: Return remaining seconds of 429 cooldown for this egress, or 0.0.
-    - signature: trip_egress_cooldown(proxy, retry_after, now)
-      role: Trip a 60-65 minute (or Retry-After) 429 cooldown for this egress.
-    - signature: reset_egress_cooldowns()
-      role: Clear all per-egress 429 cooldowns (used by tests).
-    - signature: async setup(bot)
-  dependencies:
-    internal:
-    - core
-    - core.defaults
-    - modules.topgg_browser_voter
-    - modules.topgg_client
-    - utils
-    - utils.vote_pacer
-    external_roles:
-    - discord
-    - importlib
-  references:
-  - label: arc42 Building Block View
-    ref: 01-overview/architecture-arc42.md#05-building-block-view
 - id: cogs/channelswitch
   subsystem: Domain Feature Cogs
   scale: Compact
   baseline: Build b421
-  purpose: Internal domain feature cogs component for Zelda System.
+  purpose: Moves an account to another configured channel at random intervals so it does not farm in one channel all day.
   interface:
     classes:
     - name: ChannelSwitch
@@ -83,7 +30,8 @@ modules:
   subsystem: Domain Feature Cogs
   scale: Compact
   baseline: Build b421
-  purpose: Internal domain feature cogs component for Zelda System.
+  purpose: Lets the account owner stop, resume and query the account by typing `.stop`, `.start`/`.resume` or `.status` from
+    that account.
   interface:
     classes:
     - name: Control
@@ -104,7 +52,7 @@ modules:
   subsystem: Domain Feature Cogs
   scale: Medium
   baseline: Build b421
-  purpose: Internal domain feature cogs component for Zelda System.
+  purpose: 'Keeps local command timers equal to the real ones: records manual sends and reads "slow down" / "try again" replies.'
   interface:
     classes:
     - name: CooldownManager
@@ -125,7 +73,7 @@ modules:
   subsystem: Domain Feature Cogs
   scale: Medium
   baseline: Build b421
-  purpose: Internal domain feature cogs component for Zelda System.
+  purpose: Sends level-grinding chat lines, either single random quotes or turns of a coordinated group conversation.
   interface:
     classes:
     - name: LevelQuotes
@@ -150,7 +98,7 @@ modules:
   subsystem: Domain Feature Cogs
   scale: Medium
   baseline: Build b421
-  purpose: Internal domain feature cogs component for Zelda System.
+  purpose: 'Small one-off chores: accept the OwO rules button, create a first battle team, and parse balance as a fallback.'
   interface:
     classes:
     - name: Others
@@ -173,7 +121,7 @@ modules:
   subsystem: Domain Feature Cogs
   scale: Compact
   baseline: Build b421
-  purpose: Internal domain feature cogs component for Zelda System.
+  purpose: Uses the reminder bot mention as a trigger, so a command is sent when it is ready instead of on a guessed timer.
   interface:
     classes:
     - name: ReactionBot
@@ -195,7 +143,8 @@ modules:
   subsystem: Domain Feature Cogs
   scale: Large (Core Subsystem)
   baseline: Build b421
-  purpose: Internal domain feature cogs component for Zelda System.
+  purpose: 'Central reader of OwO replies: flattens text, embeds and Component V2, then routes facts (success, XP, drops,
+    balance, level, quest completion) to the module that owns them.'
   interface:
     classes:
     - name: ResponseHandler
@@ -226,7 +175,7 @@ modules:
     - core
     - core.state
     - utils
-    - utils.quest_ocr
+    - utils.quest_types
     external_roles:
     - discord
   references:
@@ -236,7 +185,8 @@ modules:
   subsystem: Domain Feature Cogs
   scale: Large (Core Subsystem)
   baseline: Build b421
-  purpose: Internal domain feature cogs component for Zelda System.
+  purpose: Detects captcha prompts, warnings and bans, pauses the account at once, drives the solver tiers and alerts the
+    operator.
   interface:
     classes:
     - name: Security

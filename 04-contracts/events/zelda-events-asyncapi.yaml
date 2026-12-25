@@ -65,12 +65,6 @@ channels:
       rareBoxDrop:
         $ref: "#/components/messages/WebhookEmbedEvent"
     description: Fabled Lootbox, Boss Crate, Weapon Crate, or Lootbox drop alert (Priority HIGH = 1).
-  webhookVote:
-    address: webhook/vote
-    messages:
-      voteReport:
-        $ref: "#/components/messages/WebhookEmbedEvent"
-    description: Top.gg AutoVote completion, cumulative total, and next schedule (Priority LOW = 2).
   webhookBanAlert:
     address: webhook/ban_alert
     messages:
@@ -144,7 +138,6 @@ components:
               - daily
               - boss
               - rare_boxes
-              - vote
               - ban_alert
           priority:
             type: integer

@@ -1,0 +1,114 @@
+baseline: Build b421
+purpose: Build order for a new implementation. Each phase works on its own and is tested before the next one starts.
+rules:
+- A phase is done when all its acceptance checks pass as automated tests.
+- depends_on lists phases that must be done first. Phases without a dependency between them can be built in parallel.
+- Module ids match 03-modules/manifest.yaml. Behaviour of each module is in 06-rebuild/behaviors.yaml.
+phases:
+- id: P1
+  name: Foundation
+  goal: Settings, storage and logs that every later part can trust.
+  depends_on: []
+  modules: [core/defaults, core/state, utils/atomic_io, utils/history_tracker, utils/platform, utils/utils, utils/config_migrator, modules/file_logger, modules/zelda_logs, zelda_engines/setup_engine, zelda_ascii/zelda_ascii]
+  read: [05-schemas/config, 05-schemas/data, '01-overview/decisions.md#adr-0003', '01-overview/decisions.md#adr-0006']
+  acceptance:
+  - First start with no config folder creates valid default files and ends without an error.
+  - A per-account file that holds one key changes only that key; deleting the key brings back the global value.
+  - If the process is killed during a save, the old file or the new file is on disk, never a half-written one.
+  - 1000 queued database writes from several threads are all stored after a flush, and one bad row does not lose the others.
+  - A log line that contains a token, webhook URL or proxy password is stored with that part masked.
+- id: P2
+  name: One account online
+  goal: One account connects through its proxy, sends commands in order and understands the replies.
+  depends_on: [P1]
+  modules: [core/bot, core/gateway_options, core/target_filter, core/reconnect_governor, modules/identity, component_v2_zelda/parser, component_v2_zelda/interactions, utils/proxy_manager, utils/misspell, modules/zelda_human, cogs/response_handler, cogs/cooldown_manager, cogs/control]
+  read: ['01-overview/architecture-arc42.md#06-runtime-view', 06-rebuild/owo-message-catalog.yaml]
+  acceptance:
+  - A command waits for its reply; without one it is retried at most 2 times after 12 s each, then returns to its normal schedule.
+  - Two commands that become ready together are sent in priority order, never at the same moment.
+  - A reply to another player in the same channel changes nothing for this account.
+  - An account whose assigned proxy is missing does not open any connection.
+  - A pause with two owners ends only when both owners are gone.
+- id: P3
+  name: Safety
+  goal: Captchas, bans and stalls are handled before any real farming is switched on.
+  depends_on: [P2]
+  modules: [cogs/security, modules/captcha_solver, modules/tiered_solver, modules/web_solver, modules/services/captchaly, modules/services/yescaptcha, modules/services/nopecha, modules/services/anticaptcha, utils/captcha_config, core/captcha_retry, core/captcha_stats, core/loop_watchdog, core/memory_watchdog, core/lost_command, core/reply_fallback]
+  read: [02-diagrams/06-captcha-and-wave-shield.mmd, 04-contracts/ai-models/best-onnx-contract.yaml, '01-overview/decisions.md#adr-0007']
+  acceptance:
+  - After a captcha message no further command leaves the account until OwO confirms it as solved or the operator resolves it.
+  - A ban message stops the account and it does not start again by itself, also not after a restart.
+  - A HuntBot password message never pauses the account.
+  - If a provider has no credit or cannot be reached, the next provider is tried; when all fail, the captcha waits for the operator.
+  - Blocking an event loop for 6 s in a test produces a watchdog entry that names the account.
+- id: P4
+  name: Basic farm
+  goal: Daily game work for one account.
+  depends_on: [P3]
+  modules: [cogs/grinding, cogs/daily, cogs/c_p, cogs/cookie, cogs/gems, cogs/auto_open, cogs/sell_sac, cogs/shop, cogs/gambling, utils/blackjack_agent, cogs/rpp, cogs/huntbot, modules/huntbot_solver, modules/huntbot_manager, cogs/others, cogs/reactionbot, cogs/channelswitch, cogs/level_quotes, cogs/giveaway, core/drop_quota, core/hunt_counter]
+  read: [02-diagrams/05-huntbot-state-machine.mmd, '01-overview/decisions.md#adr-0004']
+  acceptance:
+  - In a simulated day hunt and battle never run faster than the 15 s floor.
+  - A daily that was already claimed is not sent again after a restart.
+  - Drops stop being expected after 3 lootboxes and 3 crates, and start again after the OwO reset.
+  - HuntBot keeps the real return time from OwO after a config reload.
+  - No bet exceeds the configured maximum, also after a long losing streak.
+- id: P5
+  name: Rest and eco
+  goal: The account slows down, rests and saves gems without manual work.
+  depends_on: [P4]
+  modules: [core/presets, core/eco_automation, core/eco_day, core/gem_dormancy, core/deepsleep_manager, core/reset_guard, core/rest_state, core/standby, core/session_cycle]
+  read: [02-diagrams/07-eco-gem-dormancy-state.mmd, 02-diagrams/08-session-cycle-and-restart.mmd]
+  acceptance:
+  - With the box threshold reached the account changes from eco to farm once, and not back again within 30 minutes.
+  - Without main gems and boxes only the safe commands run; buying or finding gems ends this state.
+  - Eco days end after daily, quests and 3/3 drops; risky commands wait until the next OwO reset.
+  - The process ends with exit code 75 after a session cycle, and only healthy accounts come back after the restart.
+- id: P6
+  name: Quests and equipment
+  goal: Quests and checklists are read, done and claimed. Weapons and teams are handled safely.
+  depends_on: [P4]
+  modules: [cogs/quest, utils/quest_types, zelda_engines/quest_engine, core/quest_done, core/quest_reroll, cogs/weapon, cogs/team_builder]
+  read: [02-diagrams/03-quest-and-reroll-flow.mmd, '01-overview/decisions.md#adr-0002', 'requirements BR-10 to BR-12, BR-18, BR-19']
+  acceptance:
+  - A finished row is claimed and the tab is recorded as done only after the updated board confirms it.
+  - No reroll happens while any finished row is unclaimed.
+  - Each of the six reroll guards has a test in which only that guard blocks the reroll.
+  - A board without readable text leads to no claim, no reroll and one notice.
+  - A favourite or equipped weapon is never sold or dismantled.
+- id: P7
+  name: Many accounts together
+  goal: 2 to 100 accounts help each other without looking alike or colliding.
+  depends_on: [P5, P6]
+  modules: [core/boss_coordinator, cogs/boss, core/quest_coordinator, core/battle_friend, core/group_chat, core/captcha_wave, zelda, platform_launchers]
+  read: [02-diagrams/04-boss-coordinator-state.mmd, '01-overview/decisions.md#adr-0001', '01-overview/decisions.md#adr-0005']
+  acceptance:
+  - 20 simulated accounts start in waves and never identify to the gateway less than 3 s apart.
+  - In one boss channel quest holders attack first, then the others by level, and no two accounts click at the same moment.
+  - Help for a quest is given only in a channel of the same guild that both accounts can see.
+  - Three accounts with a captcha within 5 minutes pause the healthy accounts for 20 to 40 minutes, and they return spread over 10 minutes.
+  - A 429 in the boss channel does not delay hunt or battle.
+- id: P8
+  name: Control plane
+  goal: The operator manages everything from a browser on a computer or phone.
+  depends_on: [P3]
+  modules: [dashboard/app, dashboard/frontend_architecture, dashboard/health_rules, web_platform/auth, web_platform/security, web_platform/bootstrap, web_platform/runtime, web_platform/web_routes, web_platform/config_ops, web_platform/ui_presets, web_platform/custom_presets, web_platform/discord_check, web_platform/system_inspector, web_platform/captcha_link, web_platform/log_rotation, modules/webhook_manager, core/global_rate_limiter, run_dashboard, zelda_web, zelda_users, zelda_setup]
+  read: [04-contracts/http/control-plane-openapi.yaml, 04-contracts/events/zelda-events-asyncapi.yaml, 05-schemas/config/auth.schema.json]
+  acceptance:
+  - Every route except login and health answers 401 without a session.
+  - No response, stream or log bundle contains a full token, key, proxy password or password hash.
+  - A settings request that names an internal key is rejected and nothing is saved.
+  - The panel starts and stays usable with zero accounts.
+  - English and Vietnamese contain the same set of texts, and all views work at 360 px width.
+  - Webhooks never exceed 3 requests per second for the whole process and respect Retry-After.
+- id: P9
+  name: Backup and release
+  goal: Encrypted backups and a package without private data.
+  depends_on: [P8]
+  modules: [core/backup/crypto, core/backup/snapshot, web_platform/backup_job]
+  read: ['01-overview/decisions.md#adr-0008']
+  acceptance:
+  - A backup restored with the right password gives the same files byte for byte.
+  - A wrong password or one changed byte gives an error and writes nothing.
+  - The release package contains no config, data, logs, tokens, keys or real Discord IDs.
+  - The full simulated-day test passes on Windows and Linux.

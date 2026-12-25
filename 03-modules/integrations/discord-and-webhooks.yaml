@@ -1,14 +1,15 @@
-domain: integrations/discord-and-topgg
+domain: integrations/discord-and-webhooks
 baseline: Build b421
 mode: PURE-ARCHITECTURE
-summary: Component V2 parser/interactions, Top.gg HTTP & browser voters, Sky-Blue webhooks & humanization.
-module_count: 7
+summary: Component V2 parser/interactions, Sky-Blue webhooks, message identity & human simulation.
+module_count: 5
 modules:
 - id: modules/identity
   subsystem: External Integration Modules
   scale: Medium
   baseline: Build b421
-  purpose: Internal external integration modules component for Zelda System.
+  purpose: Decides whether an OwO message belongs to this account by mention, reply, name or nickname, across text, embeds
+    and Component V2.
   interface:
     classes:
     - name: IdentityManager
@@ -23,129 +24,6 @@ modules:
   references:
   - label: arc42 Building Block View
     ref: 01-overview/architecture-arc42.md#05-building-block-view
-- id: modules/topgg_browser_voter
-  subsystem: External Integration Modules
-  scale: Medium-Large
-  baseline: Build b421
-  purpose: 'Stealth headless Chromium AutoVote driver for Top.gg (Patchright/Playwright). Security & proxy isolation invariants:
-    - Browser navigation to Top.gg routes ONLY through `proxy`: the route AutoVote picked for this vote from `config/proxies.txt`
-    (or the main IP when that list is empty). - Discord OAuth2 authorization (carrying the raw Discord token) NEVER runs through
-    the Top.gg browser context or `auto_vote.proxy`. It runs via an isolated HTTP session routed strictly through `discord_proxy`
-    (or direct if the account has no Discord proxy configured).'
-  constants:
-    DEFAULT_VOTE_TIMEOUT: '90.0'
-  interface:
-    classes:
-    - name: BrowserBinaryMissingError
-      description: Raised when Playwright/Patchright or Chromium executable is unavailable.
-    - name: TopGGBrowserVoter
-      description: Headless stealth Chromium voter implementing the same client contract as TopGGClient.
-      methods:
-      - signature: __init__(self, discord_token, proxy, bot_config, timeout, discord_proxy, playwright_factory)
-      - signature: get_session_token(self)
-      - signature: export_cookies(self)
-      - signature: get_session_expires_at(self)
-      - signature: async open(self)
-      - signature: async close(self)
-        role: Cancel pending response listeners and close browser/Playwright handles.
-      - signature: async vote(self, cached_cookies, max_captcha_retries)
-        role: Execute headless Top.gg vote under a strict outer timeout.
-    functions:
-    - signature: normalize_socks5h(proxy_url)
-      role: Upgrade `socks5://` to `socks5h://` for remote DNS resolution where supported.
-    - signature: normalize_playwright_proxy(proxy_url)
-      role: Parse `proxy_url` into a Playwright/Chromium proxy config dict without exposing secrets in logs.
-    - signature: browser_binary_status()
-      role: Check whether Patchright/Playwright and its Chromium executable are installed.
-    - signature: parse_cooldown_remaining_ms(text)
-      role: Extract remaining Top.gg vote cooldown in milliseconds from page text.
-  dependencies:
-    internal:
-    - modules.topgg_client
-  references:
-  - label: arc42 Building Block View
-    ref: 01-overview/architecture-arc42.md#05-building-block-view
-- id: modules/topgg_client
-  subsystem: External Integration Modules
-  scale: Large (Core Subsystem)
-  baseline: Build b421
-  purpose: 'Headless Top.gg AutoVote client using split Discord/Top.gg curl_cffi sessions. Security invariants: - Raw Discord
-    tokens are sent ONLY to `discord.com` via `discord_session`, routed strictly through the account''s own Discord proxy
-    (or direct if the account has no Discord proxy configured) — never through `auto_vote.proxy` or rotated voting proxies.
-    - `Bearer <jwt>` is sent ONLY to Top.gg GraphQL endpoints using `__Secure-authjs.session-token`. - Raw tokens, session
-    cookies, and proxy credentials are never logged.'
-  constants:
-    BOT_DISCORD_ID: '''408785106942164992'''
-    TOPGG_ENTITY_ID: '''4283331369380249600'''
-    TOPGG_CLIENT_ID: '''422087909634736160'''
-    TOPGG_REDIRECT: <str>
-    TOPGG_LOGIN_REFERER: str
-    GET_CURRENT_USER_QUERY: str
-    VOTE_STATUS_QUERY: str
-    VOTE_ENTITY_MUTATION: str
-  interface:
-    classes:
-    - name: CloudflareChallenge
-      description: 'Raised when Top.gg returns HTTP 403 with `cf-mitigated: challenge`.'
-    - name: TopGGRateLimitError
-      description: Raised when Top.gg responds with HTTP 429 rate limiting.
-      methods:
-      - signature: __init__(self, message, retry_after, context)
-    - name: TopGGVoteResult
-      description: Structured result of a Top.gg vote attempt.
-    - name: TopGGClient
-      description: Split-session async Top.gg client for a single Discord account.
-      methods:
-      - signature: __init__(self, discord_token, proxy, bot_config, timeout, session_factory, discord_proxy)
-      - signature: get_session_expires_at(self)
-        role: Return parsed session expiry Unix timestamp (or 30-day fallback only for validated sessions).
-      - signature: async open(self)
-        role: Open a single (optionally proxied) curl_cffi AsyncSession.
-      - signature: async close(self)
-        role: Safely close Top.gg and Discord sessions.
-      - signature: session(self)
-        role: Top.gg session (uses the Top.gg/AutoVote proxy when configured).
-      - signature: login_session(self)
-        role: Alias to the Top.gg session so CF cookies and IP match on top.gg.
-      - signature: discord_session(self)
-        role: Dedicated session for discord.com using only the account's own Discord proxy (or direct).
-      - signature: get_session_token(self)
-      - signature: build_auth_header(self)
-      - signature: export_cookies(self)
-        role: Export top.gg cookies from `login_session` as a dict.
-      - signature: load_cookies(self, cookies)
-        role: Load saved top.gg cookies into `login_session`.
-      - signature: async warmup(self)
-      - signature: async fetch_csrf_token(self)
-      - signature: async trigger_signin(self, csrf_token)
-      - signature: async discord_authorize(self, authorize_url)
-      - signature: async exchange_callback(self, callback_url)
-      - signature: async run_oauth_flow(self)
-      - signature: async validate_session(self)
-      - signature: async validate_session_graphql(self)
-        role: Validate cached Top.gg session via GraphQL GetCurrentUser.
-      - signature: async check_vote_status(self, auth_header)
-    functions:
-    - signature: parse_time_until_next_vote(raw_val, now)
-      role: Parse Top.gg `timeUntilNextVote` (numeric ms, epoch ms, or ISO-8601 UTC timestamp).  Returns `(remaining_ms, next_vote_epoch_seconds)`
-        or `(0, 0.0)` if invalid/past.
-    - signature: encode_vote_data(trace_id, captcha_token)
-      role: 'Encode `{"traceId": ..., "captcha"?: ...}` as base64 JSON for VoteEntity.'
-    - signature: extract_turnstile_providers(bot_config)
-      role: Extract ordered Turnstile providers from Zelda's `settings.json` structure.  Reads explicit keys under `auto_vote`
-        (`turnstile_service`, `yescaptcha_api_key`, `captchaly_api_key`, `capsolver_api_key`, `turnstile_retries`) and falls
-        back to `security.captcha_solver` when `auto_vote` keys are left bla
-    - signature: async solve_turnstile_async(bot_config, proxy)
-      role: Solve Cloudflare Turnstile using configured Zelda providers in priority order.
-  dependencies:
-    internal:
-    - modules.file_logger
-    - utils.proxy_manager
-    external_roles:
-    - uuid
-  references:
-  - label: arc42 Building Block View
-    ref: 01-overview/architecture-arc42.md#05-building-block-view
 - id: modules/webhook_manager
   subsystem: External Integration Modules
   scale: Large (Core Subsystem)
@@ -157,16 +35,16 @@ modules:
     rendering & post-render sanitization guaranteeing zero raw {tokens} - WebhookManager: per-bot async facade wired into
     WebhookSender + GlobalRateLimiter'
   invariants:
-  - Emits 1 mandatory coalesced `system_startup` summary plus 7 optional event groups (`rare_pet`, `captcha`, `captcha_solved`,
-    `daily`, `boss`, `rare_boxes`, `vote`).
+  - Emits 1 mandatory coalesced `system_startup` summary plus 6 optional event groups (`rare_pet`, `captcha`, `captcha_solved`,
+    `daily`, `boss`, `rare_boxes`).
   - Routes through `GlobalRateLimiter` (`3.0 req/s`), enforces `PRIORITY_CRITICAL (0) < HIGH (1) < LOW (2)`, handles `429
     Retry-After` and exponential `5xx` backoff.
   - Post-render sanitizer guarantees zero raw `{placeholder}` leaks and redacts secrets.
   constants:
     WEBHOOK_USERNAME: '''Zelda System'''
     WEBHOOK_SKY_COLOR: '959977'
-    ZELDA_BUILD: '''b411'''
-    WEBHOOK_EVENT_IDS: ('rare_pet', 'captcha', 'captcha_solved', 'daily', 'boss', 'rare_boxes', 'vote')
+    ZELDA_BUILD: <build label from one generated version file>
+    WEBHOOK_EVENT_IDS: ('rare_pet', 'captcha', 'captcha_solved', 'daily', 'boss', 'rare_boxes')
     RARE_PET_RANKS: ('S', 'L', 'F', 'H', 'd', 'B')
     PRIORITY_CRITICAL: '0'
     PRIORITY_HIGH: '1'
@@ -265,7 +143,8 @@ modules:
   subsystem: External Integration Modules
   scale: Medium-Large
   baseline: Build b421
-  purpose: Internal external integration modules component for Zelda System.
+  purpose: 'Human simulation: reaction time, typing rhythm, occasional typos and long breaks, applied before a command is
+    sent.'
   constants:
     MAX_TYPING_COMMAND_SECONDS: '4.5'
     MAX_TYPING_QUOTE_SECONDS: '8.0'
@@ -294,7 +173,7 @@ modules:
   subsystem: Component V2 Adapter
   scale: Medium
   baseline: Build b421
-  purpose: Internal component v2 adapter component for Zelda System.
+  purpose: Clicks message buttons for an account through its own proxy and tracks each click by nonce.
   interface:
     classes:
     - name: InteractionManager
@@ -319,7 +198,7 @@ modules:
   subsystem: Component V2 Adapter
   scale: Medium
   baseline: Build b421
-  purpose: Internal component v2 adapter component for Zelda System.
+  purpose: Turns raw Component V2 trees into a flat list of texts and buttons, and picks the Fight and Confirm buttons safely.
   interface:
     classes:
     - name: V2Component

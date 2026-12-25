@@ -2,17 +2,17 @@
 stateDiagram-v2
     [*] --> Idle
     Idle --> PlanCreated: Boss card observed\n(guild_mode passes)
-    PlanCreated --> QuestBurst: Boss Quest holder turn\n(0.3-1.0s spacing)
-    QuestBurst --> ExtraTicketGrace: Quest needs extra ticket\n(+5.0s offset, 30s grace)
+    PlanCreated --> QuestBurst: Boss Quest holder turn\n(short random spacing)
+    QuestBurst --> ExtraTicketGrace: Quest needs extra ticket\n(grace window)
     ExtraTicketGrace --> LevelBurst: Extra turns done or expired
     QuestBurst --> LevelBurst: No extra ticket needed
     LevelBurst --> Completed: All pending_turns() done
     PlanCreated --> StaleCheck: Card age >= 600s
-    StaleCheck --> RefreshClaimed: claim_channel_refresh()\n(300s cd, 30s inflight)
+    StaleCheck --> RefreshClaimed: claim_channel_refresh()\n(one per channel at a time)
     RefreshClaimed --> Idle: Fresh boss card received
-    RefreshClaimed --> ChannelBackoff: HTTP 429 / slowmode\n(60-600s scaled backoff)
+    RefreshClaimed --> ChannelBackoff: HTTP 429 / slowmode\n(growing, capped backoff)
     ChannelBackoff --> Idle: Backoff expires\n(hunt/battle unaffected)
-    PlanCreated --> Evicted: HTTP 404 / 10008\n(evict_message, TTL 3600s)
+    PlanCreated --> Evicted: HTTP 404 / 10008\n(evict_message, fleet-wide)
     QuestBurst --> EphemeralNoTicket: Out of tickets notice\n(per-account cooldown)
     Completed --> [*]
     Evicted --> [*]

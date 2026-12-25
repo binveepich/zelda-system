@@ -7,11 +7,11 @@
 | ID | Decision | Status | Date | Tags |
 | :---: | :--- | :---: | :---: | :--- |
 | [`0001`](#adr-0001) | Use single-process asyncio multi-account orchestration with thread-safe coordinators | `accepted` | `2026-12-24` | concurrency, fleet, scalability |
-| [`0002`](#adr-0002) | Adopt hybrid Component V2 text and disk-staged two-pass OCR for quests and checklists | `accepted` | `2026-12-24` | quest, ocr, component-v2 |
+| [`0002`](#adr-0002) | Read quest and checklist boards from Component V2 text and fail closed on image-only boards | `accepted` | `2026-12-24` | quest, component-v2 |
 | [`0003`](#adr-0003) | Separate user config from internal defaults with sparse per-account overrides | `accepted` | `2026-12-24` | config, presets, security |
 | [`0004`](#adr-0004) | Isolate HuntBot prompts and scheduling strictly from security captcha flows | `accepted` | `2026-12-24` | huntbot, security, state-machine |
 | [`0005`](#adr-0005) | Coordinate shared-channel Guild Boss fights with a thread-safe fleet planner | `accepted` | `2026-12-24` | boss, coordination, concurrency |
-| [`0006`](#adr-0006) | Use a dedicated batched SQLite WAL writer for telemetry and money-transfer ledgers | `accepted` | `2026-12-24` | sqlite, wal, money-flow, durability |
+| [`0006`](#adr-0006) | Use a dedicated batched SQLite WAL writer for telemetry and history | `accepted` | `2026-12-24` | sqlite, wal, durability |
 | [`0007`](#adr-0007) | Combine local ONNX inference, tiered web solvers, and a fleet-wide Wave Shield | `accepted` | `2026-12-24` | captcha, security, resilience |
 | [`0008`](#adr-0008) | Define the password-derived ZBAK1 AES-256-GCM encrypted backup format | `accepted` | `2026-12-24` | backup, cryptography, security |
 
@@ -27,7 +27,7 @@ Zelda System must run 2 to 100 Discord accounts concurrently across Windows desk
 
 ### Decision Drivers
 - Minimize RAM overhead per managed account on VPS and Termux hardware.
-- Enable sub-second cross-account coordination (`0.3–1.0s` boss quest bursts, send-confirmed `battle_friend` handshakes).
+- Enable sub-second cross-account coordination (boss quest bursts, send-confirmed `battle_friend` handshakes).
 - Avoid IPC serialization complexity while preserving thread-safe state transitions.
 
 ### Considered Options
@@ -54,40 +54,35 @@ Chosen option: **Option 1 — Single-process asyncio orchestration with wave sta
 
 <a id="adr-0002"></a>
 
-## ADR-0002: Hybrid Component V2 Text and Disk-Staged Two-Pass OCR
+## ADR-0002: Text-First Quest Boards
 
-> **Status**: `accepted` | **Date**: `2026-12-24` | **Tags**: `quest, ocr, component-v2`
+> **Status**: `accepted` | **Date**: `2026-12-24` | **Tags**: `quest, component-v2`
 > **RACI**: responsible: Quest Engine · accountable: Project Owner · consulted: Core Architecture · informed: Operators & AI Contributors
 
 ### Context and Problem Statement
-OwO renders `owo quest` and `owo cl` (`Quests`, `Daily`, `Weekly`) boards inconsistently across accounts: some receive structured Component V2 multiline text containing progress bars (`▰`/`▱`), while others receive PNG card images hosted on Discord's expiring CDN. Relying exclusively on one path causes blind sweeps, missed claims, or accidental rerolls.
+OwO sends `owo quest` and `owo cl` (`Quests`, `Daily`, `Weekly`) boards in two shapes. Most accounts receive Component V2 text with progress bars (`▰`/`▱`). Some receive only an image. Acting on a board that was not read correctly causes missed claims or a reroll of the wrong quest.
 
 ### Decision Drivers
-- Support both text-based and PNG-based boards seamlessly per account/tab.
-- Prevent CDN HTTP `404` failures caused by switching tabs before downloading images.
-- Keep temporary disk usage bounded and prevent real-IP leaks during image fetches.
-- Degrade cleanly when Tesseract OCR is absent.
+- Exact numbers and rewards for every row.
+- No destructive action (claim, reroll) on data that is not certain.
+- No heavy native dependency for the base system.
 
 ### Considered Options
-1. Hybrid auto-detect (`v2_text` first, disk-staged 2-pass OCR fallback).
-2. OCR-only pipeline for all accounts.
-3. Text/Component V2 parser only (skip image boards).
+1. Component V2 text only; image-only boards are reported as unreadable.
+2. Component V2 text plus a built-in image reader.
 
 ### Decision Outcome
-Chosen option: **Option 1 — Hybrid auto-detect (`v2_text` ↔ disk-staged two-pass OCR)**, fetching PNG bytes over the account's dedicated proxy *before* switching tabs, upscaling `3x`, running Pass 1 (`--psm 4` for quest descriptions/rewards) and Pass 2 (`--psm 11` for right-aligned `x/y` progress counters), and deleting the staged PNG immediately afterward.
+Chosen option: **Option 1**. The parser returns either complete rows or the state `unreadable`. An unreadable tab blocks claim and reroll for that tab, shows one notice in the control plane and is tried again at the next sweep. A board image reader can be added later behind the interface in `06-rebuild/extension-points.yaml`.
 
 ### Positive Consequences
-- Accurate extraction of duplicate-kind slots, Cowoncy/Seal rewards, and exact completion counts across both board formats.
-- Clean fallback to `v2_text` on nodes without Tesseract.
-- Zero persistent image clutter and zero real-IP leak on CDN downloads.
+- Exact extraction of duplicate-kind slots, Cowoncy/Seal rewards and completion counts.
+- Small install and no CPU spikes from image processing.
 
 ### Negative Consequences / Trade-offs
-- Two-pass OCR incurs transient CPU spikes, requiring offloading off the gateway event loop.
-- Sensitive to extreme upstream visual redesigns of PNG cards.
+- Accounts that receive image-only boards need the operator to handle quests by hand, or the optional extension.
 
 ### Rejected Options
-- **OCR-only**: Wastes CPU on text boards and introduces unnecessary OCR errors when exact structured text exists.
-- **Text-only**: Completely blind on PNG-card accounts.
+- **Built-in image reader**: larger install and a second source of read errors for a minority of accounts.
 ---
 
 <a id="adr-0003"></a>
@@ -103,7 +98,7 @@ A single monolithic config file per account caused severe file bloat across 10�
 ### Decision Drivers
 - Keep user-facing settings compact, readable, and safe to edit via the web control plane.
 - Isolate internal tuning constants and secrets (`captcha.toml`, `proxies.txt`, `auth.json`).
-- Allow rapid preset switching (`eco`, `farm`, `eco_huntbot`, `eco_farm_auto*`) without destroying base settings.
+- Allow rapid preset switching (`eco`, `farm`, automatic switching) without destroying base settings.
 
 ### Considered Options
 1. Two-tier schema (`USER_DEFAULTS` vs internal core defaults) + sparse per-account override files + non-destructive runtime preset overlays.
@@ -123,7 +118,7 @@ Chosen option: **Option 1 — Two-tier schema + sparse overrides + runtime overl
 
 ### Rejected Options
 - **Full duplicated files per account**: Config drift on upgrades and high maintenance burden across large fleets.
-- **Global-only config**: Cannot express heterogeneous account roles (`farm`, `eco`, `warehouse`, quest helper).
+- **Global-only config**: Cannot express heterogeneous account roles (`farm`, `eco`, quest helper).
 ---
 
 <a id="adr-0004"></a>
@@ -181,7 +176,7 @@ When multiple managed accounts share a Guild Boss channel, uncoordinated clicks 
 2. Independent per-account random delays with no shared state.
 
 ### Decision Outcome
-Chosen option: **Option 1 — Thread-safe `BossCoordinator`**. Implements deterministic `fight_order()`, thread-safe `pending_turns(battle_id, now)` (`TURN_GRACE_SECONDS = 30s`, `EXTRA_AFTER_FIRST_SECONDS = 5s`), nonce/gateway click confirmation, `claim_channel_refresh()` (`300s` cooldown, `30s` in-flight guard), `evict_message()` (`TTL = 3600s`), and scaled channel `429` backoff (`60–600s`).
+Chosen option: **Option 1 — Thread-safe `BossCoordinator`**. Implements deterministic `fight_order()`, thread-safe `pending_turns(battle_id, now)`, nonce/gateway click confirmation, `claim_channel_refresh()` (one refresh per channel at a time), `evict_message()`, and a channel-scoped `429` backoff.
 
 ### Positive Consequences
 - Maximizes quest completion speed and reward tiers across the fleet.
@@ -197,13 +192,13 @@ Chosen option: **Option 1 — Thread-safe `BossCoordinator`**. Implements determ
 
 <a id="adr-0006"></a>
 
-## ADR-0006: Dedicated Batched SQLite WAL Writer and Money Ledger
+## ADR-0006: Dedicated Batched SQLite WAL Writer
 
-> **Status**: `accepted` | **Date**: `2026-12-24` | **Tags**: `sqlite, wal, money-flow, durability`
-> **RACI**: responsible: Storage & Economy · accountable: Project Owner · consulted: Core Architecture · informed: Operators & AI Contributors
+> **Status**: `accepted` | **Date**: `2026-12-24` | **Tags**: `sqlite, wal, durability`
+> **RACI**: responsible: Storage · accountable: Project Owner · consulted: Core Architecture · informed: Operators & AI Contributors
 
 ### Context and Problem Statement
-Up to 100 concurrent accounts generate frequent session stats, balance snapshots, command logs, giveaway deduplication records, Top.gg vote states, and warehouse Cowoncy transfer audits. Direct synchronous SQLite writes from account loops block event loops and trigger `database is locked` errors; external database servers add deployment burden unsuitable for Windows desktops and Android Termux.
+Up to 100 concurrent accounts generate frequent session stats, balance snapshots, command logs, and giveaway deduplication records. Direct synchronous SQLite writes from account loops block event loops and trigger `database is locked` errors; external database servers add deployment burden unsuitable for Windows desktops and Android Termux.
 
 ### Decision Drivers
 - Zero external database daemon dependency.
@@ -213,7 +208,7 @@ Up to 100 concurrent accounts generate frequent session stats, balance snapshots
 
 ### Considered Options
 1. Single-file SQLite (`WAL` mode) with a dedicated `BatchedSQLiteWorker` thread (`BATCH_LIMIT = 200`, `SAVEPOINT` per statement).
-2. Flat JSON files for all historical logs and transfer ledgers.
+2. Flat JSON files for all historical logs.
 3. External PostgreSQL server dependency.
 
 ### Decision Outcome
@@ -221,7 +216,7 @@ Chosen option: **Option 1 — SQLite WAL + `BatchedSQLiteWorker`**, with `PRAGMA
 
 ### Positive Consequences
 - High write throughput without stalling gateway loops.
-- SQL `UNIQUE(owo_day, sender_uid)` and composite primary keys guarantee idempotent money transfers and giveaway joins.
+- A composite primary key guarantees that a giveaway is joined at most once per account.
 - Zero external infrastructure required on any target platform.
 
 ### Negative Consequences / Trade-offs
@@ -229,7 +224,7 @@ Chosen option: **Option 1 — SQLite WAL + `BatchedSQLiteWorker`**, with `PRAGMA
 - Requires disciplined worker shutdown before process exit.
 
 ### Rejected Options
-- **Flat JSON logs/ledgers**: Unbounded rewrite amplification and poor transactional guarantees for money transfers.
+- **Flat JSON logs**: Unbounded rewrite amplification and no transactional guarantees.
 - **PostgreSQL**: Unacceptable setup/RAM overhead for desktop and Termux operators.
 ---
 
@@ -250,7 +245,7 @@ Automated fleets face both individual bot-suspicion challenges (letterword image
 - Allow safe manual operator override via the control plane.
 
 ### Considered Options
-1. Hybrid local ONNX + ordered 4-provider web tier (`Captchaly → YesCaptcha → NopeCHA → AntiCaptcha`) + `CapSolver` for AutoVote Turnstile + `WaveShield`.
+1. Hybrid local ONNX + ordered 4-provider web tier (`Captchaly → YesCaptcha → NopeCHA → AntiCaptcha`) + `WaveShield`.
 2. Single hardcoded captcha API provider.
 3. Manual-only operator captcha resolution.
 

@@ -8,7 +8,7 @@ modules:
   subsystem: Domain Feature Cogs
   scale: Compact
   baseline: Build b421
-  purpose: Internal domain feature cogs component for Zelda System.
+  purpose: Opens weapon crates and lootboxes when they drop and keeps drop quota and box counts in step.
   interface:
     classes:
     - name: AutoOpen
@@ -31,7 +31,7 @@ modules:
   subsystem: Domain Feature Cogs
   scale: Large (Core Subsystem)
   baseline: Build b421
-  purpose: Internal domain feature cogs component for Zelda System.
+  purpose: Joins Guild Boss fights in the turn given by `core/boss_coordinator`, clicks Fight/Confirm and verifies the click.
   constants:
     MAX_FIGHT_ATTEMPTS: '3'
     MIN_PRECLICK_STABILIZATION_SECONDS: '0.65'
@@ -144,7 +144,7 @@ modules:
   subsystem: Domain Feature Cogs
   scale: Compact
   baseline: Build b421
-  purpose: Internal domain feature cogs component for Zelda System.
+  purpose: Claims the daily reward once per cooldown and remembers the last claim across restarts.
   interface:
     classes:
     - name: Daily
@@ -171,7 +171,7 @@ modules:
   subsystem: Domain Feature Cogs
   scale: Medium
   baseline: Build b421
-  purpose: Internal domain feature cogs component for Zelda System.
+  purpose: Plays coinflip, slots and blackjack inside strict balance and bet limits.
   interface:
     classes:
     - name: Gambling
@@ -197,7 +197,7 @@ modules:
   subsystem: Domain Feature Cogs
   scale: Medium-Large
   baseline: Build b421
-  purpose: Internal domain feature cogs component for Zelda System.
+  purpose: 'Keeps the enabled gem kinds active while hunting: detects missing gems, reads the inventory, equips by tier order.'
   interface:
     classes:
     - name: ZeldaGems
@@ -225,7 +225,7 @@ modules:
   subsystem: Domain Feature Cogs
   scale: Medium-Large
   baseline: Build b421
-  purpose: Internal domain feature cogs component for Zelda System.
+  purpose: Joins OwO giveaways once per account after a natural delay, including recent ones missed while offline.
   constants:
     DEFAULT_JOIN_DELAY: (40.0, 100.0)
     DEFAULT_BACKFILL_LIMIT: '6'
@@ -256,7 +256,7 @@ modules:
   subsystem: Domain Feature Cogs
   scale: Medium
   baseline: Build b421
-  purpose: Internal domain feature cogs component for Zelda System.
+  purpose: Runs the basic hunt, battle and owo loop with a fresh random delay after every confirmed reply.
   interface:
     classes:
     - name: Grinding
@@ -334,11 +334,10 @@ modules:
   subsystem: Domain Feature Cogs
   scale: Large (Core Subsystem)
   baseline: Build b421
-  purpose: 'Unified 3-Tab OwO Quest & Checklist Cog: - Handles both `owo cl` (`checklist`) and `owo quest` via Components
-    V2 + 2-pass local Tesseract OCR - Downloads tab PNG bytes BEFORE claiming or switching tabs (prevents CDN 404s) - Sweeps
-    Quests -> Daily -> Weekly (skipping tabs already marked done in data/quest_done.json) - Verifies post-claim MESSAGE_UPDATE
-    + post-claim OCR with 0 open rows before marking quest_done.json - Feeds OCR lootbox/crate counts to drop_quota.QUOTA.settle()
-    - Schedules real-time 5-10s claim sweeps on quest completion and syncs checklists on daily/cookie/vote/boss'
+  purpose: Three-tab OwO quest and checklist cog. Reads `owo cl` and `owo quest` boards from Component V2 text, sweeps Quests
+    -> Daily -> Weekly (skipping tabs already recorded as done), claims finished rows, verifies the updated board before recording
+    a tab as done, and settles drop counts into the drop quota. A board that arrives only as an image is reported as unreadable
+    and is never claimed or rerolled.
   interface:
     classes:
     - name: Quest
@@ -366,10 +365,7 @@ modules:
     - component_v2_zelda
     - core
     - core.defaults
-    - utils.quest_ocr
-    - utils.quest_ocr.get_quest_details
-    - utils.quest_ocr.local_ocr
-    - utils.quest_ocr.quest_types
+    - utils.quest_types
     - zelda_engines.quest_engine
     external_roles:
     - discord
@@ -381,7 +377,7 @@ modules:
   subsystem: Domain Feature Cogs
   scale: Compact
   baseline: Build b421
-  purpose: Internal domain feature cogs component for Zelda System.
+  purpose: Rotates the run, pup and piku commands and rests each one when its daily allowance is used up.
   interface:
     classes:
     - name: RPP
@@ -404,7 +400,7 @@ modules:
   subsystem: Domain Feature Cogs
   scale: Compact
   baseline: Build b421
-  purpose: Internal domain feature cogs component for Zelda System.
+  purpose: Periodically sells or sacrifices animals and sells early when the account runs out of cowoncy.
   interface:
     classes:
     - name: SellSac
@@ -430,7 +426,7 @@ modules:
   subsystem: Domain Feature Cogs
   scale: Medium
   baseline: Build b421
-  purpose: Internal domain feature cogs component for Zelda System.
+  purpose: Buys configured rings with cowoncy and weapon crates with weapon shards.
   interface:
     classes:
     - name: Shop

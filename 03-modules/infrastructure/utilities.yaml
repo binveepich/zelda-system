@@ -2,7 +2,7 @@ domain: infrastructure/utilities
 baseline: Build b421
 mode: PURE-ARCHITECTURE
 summary: Atomic I/O, 6-format proxy pool manager, batched SQLite WAL history tracker, config migration & shared helpers.
-module_count: 10
+module_count: 9
 modules:
 - id: utils/atomic_io
   subsystem: Shared Utilities & Persistence
@@ -24,7 +24,7 @@ modules:
   subsystem: Shared Utilities & Persistence
   scale: Compact
   baseline: Build b421
-  purpose: Internal shared utilities & persistence component for Zelda System.
+  purpose: Chooses hit or stand from the visible hands. Pure decision helper without I/O.
   interface:
     functions:
     - signature: parse_embed(fields)
@@ -39,13 +39,11 @@ modules:
   subsystem: Shared Utilities & Persistence
   scale: Medium
   baseline: Build b421
-  purpose: Unified Captcha Solver Secrets & Provider Config (config/captcha.toml). Single source of truth for all captcha/Turnstile
-    API keys, provider selection, and retry/timeout tuning across Discord security verification and Top.gg AutoVote. Read
-    via stdlib `tomllib` (Python 3.11+) with `tomli` fallback (Python 3.10). Write via a zero-dependency deterministic TOML
-    serializer using atomic file replace.
+  purpose: Single source of truth for captcha provider keys, provider selection and retry/timeout settings (`config/captcha.toml`).
+    Cached by modification time, written atomically.
   constants:
     CAPTCHA_TOML_FILENAME: '''captcha.toml'''
-    PROVIDER_NAMES: ('captchaly', 'yescaptcha', 'nopecha', 'anticaptcha', 'capsolver')
+    PROVIDER_NAMES: ('captchaly', 'yescaptcha', 'nopecha', 'anticaptcha')
   interface:
     functions:
     - signature: resolve_captcha_toml_path(path)
@@ -111,7 +109,8 @@ modules:
   subsystem: Shared Utilities & Persistence
   scale: Large (Core Subsystem)
   baseline: Build b421
-  purpose: Internal shared utilities & persistence component for Zelda System.
+  purpose: 'SQLite history store behind a dedicated batched writer thread: sessions, balance history, command log and joined
+    giveaways.'
   invariants:
   - Dedicated `BatchedSQLiteWorker` thread groups up to `BATCH_LIMIT = 200` writes per transaction (`POLL_SECONDS = 0.05s`).
   - Each statement executes inside a SQLite `SAVEPOINT` so one bad row never rolls back sibling writes.
@@ -149,16 +148,6 @@ modules:
     - signature: get_session_stats(history_data, user_id, db_path)
     - signature: get_all_time_stats(history_data, user_id, db_path)
     - signature: get_analytics_data(start_date, end_date, user_id, db_path)
-    - signature: get_topgg_vote(user_id, db_path)
-      role: Return the `topgg_votes` row for `user_id`, or None.
-    - signature: upsert_topgg_session(user_id, session_token, cookies_json, session_expires_at, db_path)
-      role: Create or update Top.gg session credentials for `user_id`.
-    - signature: record_topgg_vote(user_id, last_vote_at, next_vote_at, total_votes, db_path, retry_after)
-      role: Record a completed vote or synced cooldown for `user_id` (preserving retry_after=0 on success).
-    - signature: record_topgg_retry(user_id, retry_after, db_path)
-      role: Persist temporary 429/error retry backoff without clobbering genuine next_vote_at or last_vote_at.
-    - signature: clear_topgg_session(user_id, db_path)
-      role: Clear stale cached Top.gg session credentials without resetting vote timestamps.
     - signature: has_joined_giveaway(user_id, message_id, db_path)
       role: Return True if `user_id` already recorded joining `message_id`.
     - signature: record_joined_giveaway(user_id, message_id, joined_at, db_path)
@@ -206,7 +195,7 @@ modules:
   subsystem: Shared Utilities & Persistence
   scale: Compact
   baseline: Build b421
-  purpose: Internal shared utilities & persistence component for Zelda System.
+  purpose: Detects Windows, Linux or Termux and exposes capability flags, so other modules never test the OS directly.
   interface:
     functions:
     - signature: is_termux()
@@ -219,72 +208,37 @@ modules:
     ref: 01-overview/architecture-arc42.md#05-building-block-view
 - id: utils/proxy_manager
   subsystem: Shared Utilities & Persistence
-  scale: Large (Core Subsystem)
+  scale: Medium
   baseline: Build b421
-  purpose: 'Proxy storage, universal 6-format line parser, lazy bounded-parallel AutoProtocol probing, and fail-closed aiohttp/curl_cffi
-    proxy isolation. File ownership: - `config/proxies.txt`: human-editable source of truth (1 proxy per line + # comments)
-    - `data/proxy_state.json`: runtime metadata (status, last_check, latency_ms, detected_protocol, detected_at, enabled,
-    assigned_to, legacy_id_aliases)'
+  purpose: 'Stores the proxy list and gives every account at most one assigned proxy. If the assigned proxy is missing, disabled
+    or malformed the account does not start: it never falls back to the host address.'
   invariants:
-  - Parses 6 proxy text formats (`host:port`, `user:pass@host:port`, `host:port@user:pass`, `host:port:user:pass`, `user:pass:host:port`,
-    `protocol://...`) with `#` comments.
-  - '`AutoProtocol` probes schemes in order `socks5 -> http -> socks4` when omitted.'
-  - Decouples runtime health telemetry (`data/proxy_state.json`) from editable `config/proxies.txt`.
-  constants:
-    DEFAULT_PROXY_TYPE: '''socks5'''
-    AUTO_PROTOCOL: '''auto'''
-    AUTO_PROTOCOL_TIMEOUT_SECONDS: '2.8'
-    AUTO_PROTOCOL_CONCURRENCY: '10'
+  - One account uses at most one proxy, and every request of that account goes through it (gateway, REST, CDN, button clicks).
+  - 'Fail closed: a configured proxy that is missing, disabled or invalid raises `ProxyConfigurationError`; the account stays
+    stopped.'
+  - The editable list (`config/proxies.txt`) and the runtime health data (`data/proxy_state.json`) are separate files.
+  - Proxy credentials never appear in logs, API responses or error messages.
   interface:
     classes:
     - name: ProxyConfigurationError
       description: Raised when an account proxy is configured but cannot be safely initialized.
     functions:
-    - signature: make_proxy_id(host, port, username, password, protocol)
-      role: Return deterministic `px_<8-hex>` ID for a normalized proxy entry.
     - signature: parse_proxy_line(line)
-      role: 'Parse a single proxy line in any of the 6 universal formats.  Supported formats: 1. `host:port` 2. `user:pass@host:port`
-        3. `host:port@user:pass` 4. `user:pass:host:port` 5. `host:port:user:pass` 6. `protocol://...` (`http`, `https`, `socks4`,
-        `socks5`, `socks5h`) with `host:port`, `user:pass@host:p'
+      role: Parse one `scheme://host:port` line, with optional user name and password; blank lines and `#` comments are skipped.
     - signature: format_proxy_line(proxy_dict)
       role: Serialize a proxy dict back to a clean canonical line for `config/proxies.txt`.
-    - signature: load_proxy_state()
-      role: Load runtime proxy metadata & protocol cache from `data/proxy_state.json`.
-    - signature: save_proxy_state(state_data)
-      role: Atomically persist runtime proxy metadata to `data/proxy_state.json`.
     - signature: load_proxies()
-      role: Load proxies from `config/proxies.txt` overlaid with `data/proxy_state.json`.
+      role: Load the proxy list together with its health data.
     - signature: save_proxies(proxies)
-      role: Persist proxy lines to `config/proxies.txt` and metadata to `data/proxy_state.json`.
+      role: Atomically save the proxy list and its health data.
     - signature: load_accounts()
     - signature: save_accounts(accounts)
     - signature: build_proxy_url(proxy_dict, include_auth)
-    - signature: get_proxy_auth(proxy_dict)
     - signature: get_proxy_by_id(proxy_id)
-    - signature: protocol_is_resolved(proxy_dict)
-      role: True when `proxy_dict` has a concrete protocol (explicit scheme or a fresh AutoProtocol result).
-    - signature: proxies_file_has_entries()
-      role: Return True when config/proxies.txt lists at least one proxy line (comments and blanks ignored).  Raises `OSError`
-        or `UnicodeDecodeError` when the file exists but cannot be read, so callers can fail closed instead of treating an
-        unreadable list as "no proxies".
-    - signature: proxies_signature()
-      role: Cheap change token (mtime and size) for proxies.txt and proxy_state.json.
     - signature: resolve_account_proxy(account)
-      role: 'Resolve an account''s configured proxy synchronously with strict fail-closed enforcement.  Raises `ProxyConfigurationError`
-        if: - `account["proxy_id"]` is configured (non-empty and not `"direct"`/`"none"`) but missing or disabled in `config/proxies.txt`.
-        - The proxy has unresolved `auto` protocol (pr'
-    - signature: bulk_import(text)
-    - signature: async resolve_proxy_protocol(proxy_dict, force_probe, timeout, probe_fn)
-      role: 'Resolve concrete protocol for `proxy_dict` using lazy AutoProtocol probing.  - Explicit scheme (`http`, `https`,
-        `socks4`, `socks5`, `socks5h`): returns immediately with ZERO probing. - Schemeless (`auto`): checks cached `detected_protocol`
-        (7-day TTL) unless `force_probe=True`; otherwise probes `so'
-    - signature: async resolve_account_proxies_async(accounts, max_concurrency, timeout, probe_fn)
-      role: Lazily probe ONLY uncached `auto` proxies assigned to enabled accounts (bounded parallel).
+      role: Return the account's assigned proxy, or raise `ProxyConfigurationError`.
     - signature: async test_proxy(proxy_dict, timeout, probe_fn)
-    - signature: async test_all_proxies(max_concurrency, timeout, probe_fn)
-    - signature: auto_assign()
     - signature: remove_proxy(proxy_id)
-    - signature: remove_all_proxies()
   dependencies:
     internal:
     - core.state
@@ -298,33 +252,10 @@ modules:
   subsystem: Shared Utilities & Persistence
   scale: Compact
   baseline: Build b421
-  purpose: Internal shared utilities & persistence component for Zelda System.
+  purpose: Small pure formatting helpers.
   interface:
     functions:
     - signature: format_seconds(seconds)
-  dependencies:
-    internal: []
-  references:
-  - label: arc42 Building Block View
-    ref: 01-overview/architecture-arc42.md#05-building-block-view
-- id: utils/vote_pacer
-  subsystem: Shared Utilities & Persistence
-  scale: Compact
-  baseline: Build b421
-  purpose: Thread-safe bounded concurrency vote pacer.
-  interface:
-    classes:
-    - name: VotePacer
-      description: Coordinate vote dispatch across threads/event-loops.
-      methods:
-      - signature: __init__(self, stack_size, stagger_min, stagger_max)
-      - signature: active_count(self)
-      - signature: update_limits(self, stack_size, stagger_min, stagger_max)
-      - signature: stack_size(self)
-      - signature: async slot(self, check_stopped)
-    functions:
-    - signature: get_or_create_pacer(stack_size, stagger_min, stagger_max)
-    - signature: reset_global_pacer()
   dependencies:
     internal: []
   references:

@@ -1,0 +1,77 @@
+baseline: Build b421
+purpose: What OwO sends, for parsers and test fixtures. OwO changes its texts, so check these against live messages before relying on them.
+source_filter:
+  bot_id: '408785106942164992'
+  rules:
+  - Ignore every other author, except the optional reminder bot used by cogs/reactionbot.
+  - Read plain content, embeds (author, title, description, fields, footer) and Component V2 text as one lower-case text.
+  - Read edited messages too. OwO often answers first and fills in the result by editing.
+  - Remove zero-width and control characters before comparing names or phrases.
+  - Accept the message for an account only if it mentions the account, replies to it, or shows its name or server nickname as a whole word.
+success_phrases:
+  hunt: ['you found', 'is empowered by', 'caught a', 'caught an']
+  battle: ['you won', 'you lost', 'goes into battle', 'won in', 'lost in', 'team gained', 'streak:']
+  pray: ['prays for', 'prays...']
+  curse: ['puts a curse on', 'is cursed', 'ghostly curse']
+  cookie: ['gave a cookie to', 'sent a cookie', 'got a cookie from']
+  daily: ['collected your daily', 'daily reward']
+  gamble: ['chose heads', 'chose tails', '___slots___', 'bet <:cowoncy:']
+cooldown_phrases:
+  slow_down: ['slow down', 'too fast for me', 'try the command again']
+  time_formats: ['<t:UNIX:R>', 'N seconds', 'Nh Nm Ns after the word wait']
+  exhausted: ['too tired to run']
+captcha:
+  note: Compare after removing spaces and punctuation, because OwO inserts odd spacing.
+  prompt_phrases: ['are you a real human', 'verify that you are human', 'please complete this within', 'please use the link below', 'complete your captcha', 'please dm me with', 'to check that you are a human']
+  image_kind: an attached image plus verification wording; the text may give the length, for example "5 letter word" (3 to 8)
+  web_kind: a link to the OwO captcha page
+  warning_counter: '(1/5)'
+  solved_phrase: i have verified that you are human
+  wrong_code_phrases: ['wrong verification code', 'incorrect verification code', 'wrong code']
+  ban_phrases: ['you have been banned', 'banned for botting', 'banned for macros']
+huntbot:
+  note: These belong to the game. They are never security captchas.
+  phrases: ['beep boop. i am back with', 'beep. boop. i am huntbot', 'i will be back in', 'here is your password', 'please include your password', 'password will reset', 'wrong password', 'huntbot is currently hunting']
+drops:
+  example: 'You found a **lootbox**! [1/3]'
+  kinds: [lootbox, weapon crate]
+  none_left: ["you don't have any lootboxes", 'no lootboxes', "you don't have any crates", 'no weapon crates']
+quests:
+  completed_notice: you completed a quest
+  progress_bar_glyphs: ['▰', '▱']
+  claimed_markers: ['CLAIMED', 'Rewards earned', 'finished all of your quests']
+  locked_marker: locked quest
+  claim_button_ids: ['quests:claim', 'checklist:claim', 'weeklychecklist:claim']
+duel:
+  challenge: challenges you to a duel
+  accept_button_id: battle_accept
+  accept_command: owo ab
+giveaway:
+  author_marker: 'a new giveaway appeared!'
+boss_buttons:
+  fight: ['fight', 'fight!']
+  confirm: ['yes', 'confirm', 'use', 'fight', 'ok', 'sure', 'continue']
+  never_click: ['no', 'cancel', 'inspect', 'leaderboard']
+gems:
+  active_line: hunt is empowered by
+  active_markers: {gem1: huntGem, gem3: empoweredGem, gem4: luckyGem, star: specialGem}
+  inventory_ids:
+    columns: [huntGem, empoweredGem, luckyGem, specialGem]
+    common: ['051', '065', '072', '079']
+    uncommon: ['052', '066', '073', '080']
+    rare: ['053', '067', '074', '081']
+    epic: ['054', '068', '075', '082']
+    mythical: ['055', '069', '076', '083']
+    legendary: ['056', '070', '077', '084']
+    fabled: ['057', '071', '078', '085']
+  counts: written in superscript digits, for example ⁰¹² for 012
+inventory_boxes:
+  '049': fabled lootbox
+  '050': lootbox
+  '100': weapon crate
+shop:
+  rings_by_item: {1: 10, 2: 100, 3: 1000, 4: 10000, 5: 100000, 6: 1000000, 7: 10000000}
+  weapon_crate: {item: 100, price: 40 weapon shards}
+commands:
+  forms: ['owo hunt', 'owohunt', 'owo h', 'owoh', 'o h', 'oh']
+  short: {hunt: h, battle: b, coinflip: cf, slots: s, huntbot: hb, sacrifice: sc, inventory: inv, lootbox: lb, crate: wc, checklist: cl}
